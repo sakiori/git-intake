@@ -63,12 +63,21 @@ pub enum Command {
     ///
     /// A port upstream gets a plan of its pending commits, limited to those REV contains when one
     /// is named; the update stops for the plan to be edited, and `continue` carries it out.
+    ///
+    /// A follow upstream whose branch no longer contains its last synced commit was rewritten and
+    /// is refused, unless `--rewritten` names it with the revision to take. Its merge then takes the
+    /// last synced commit as its base instead of git's merge base, so it conflicts only where the
+    /// downstream changed what the upstream changed since that commit.
     Start {
         /// Upstream names, each optionally with the revision to take it at; all upstreams when none
         /// is given. A follow upstream named without a revision is taken at its fetched tip, or with
         /// `tags` at its newest release tag
         #[arg(value_name = "UPSTREAM[=REV]", value_parser = parse_upstream_target)]
         upstreams: Vec<UpstreamTarget>,
+        /// Accept the rewrite of this follow upstream and take it at REV, a commit of its rewritten
+        /// branch; it counts as named. Repeat it for several upstreams
+        #[arg(long, value_name = "UPSTREAM=REV", value_parser = parse_rewritten)]
+        rewritten: Vec<UpstreamTarget>,
     },
     /// Carry out the plan, or conclude a resolved merge, copy or catch-up merge, and take in the rest
     Continue,
@@ -459,6 +468,17 @@ fn parse_upstream_target(arg: &str) -> Result<UpstreamTarget, String> {
     }
 }
 
+/// Parses `UPSTREAM=REV` for `--rewritten`, which needs the revision.
+fn parse_rewritten(arg: &str) -> Result<UpstreamTarget, String> {
+    let target = parse_upstream_target(arg)?;
+    if target.rev.is_none() {
+        return Err(format!(
+            "name the revision to take the rewritten upstream at, as {arg}=<rev>"
+        ));
+    }
+    Ok(target)
+}
+
 /// Parses a duration as seconds, or as a number followed by `s`, `m` or
 /// `h`, into seconds.
 fn parse_duration(arg: &str) -> Result<u64, String> {
@@ -508,5 +528,7 @@ mod tests {
         );
         assert!(parse_upstream_target("=v1").is_err());
         assert!(parse_upstream_target("app-a=").is_err());
+        assert!(parse_rewritten("app-a=v2").is_ok());
+        assert!(parse_rewritten("app-a").is_err());
     }
 }

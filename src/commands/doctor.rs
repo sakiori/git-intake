@@ -414,9 +414,10 @@ fn follow_checks(
                     )
                 } else {
                     format!(
-                        "{} no longer contains the last synced commit {}; the upstream was rewritten",
+                        "{} no longer contains the last synced commit {}; the upstream was rewritten; {}",
                         up.source(),
-                        abbrev(&r.target)
+                        abbrev(&r.target),
+                        crate::drift::rewritten_advice(up)
                     )
                 },
             );

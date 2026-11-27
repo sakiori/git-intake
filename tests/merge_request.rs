@@ -3755,3 +3755,77 @@ fn a_lost_swap_is_not_tried_again() {
     assert_eq!(record_pushes(&f.env.path("trace")), 1);
     assert_eq!(f.env.rev(&f.publish, PAUSE_REF), theirs);
 }
+
+#[test]
+fn sync_waits_for_a_merge_request_that_takes_an_accepted_rewrite() {
+    let f = Fork::merge_request();
+    let env = &f.env;
+    let before = env.rev(&f.up.work, "HEAD");
+    let (_, l) = started(&f);
+    f.tool(&["finish"]).success();
+    merge_on_fake(env, f.forge(), open_number(f.forge()), How::MergeCommit);
+
+    env.git(&f.up.work, &["reset", "-q", "--hard", &before]);
+    let t = env.commit(&f.up.work, &[("r.txt", "r\n")], "upstream: rebuilt");
+    env.git(
+        &f.up.work,
+        &["push", "-q", "--force", "origin", "HEAD:main"],
+    );
+    f.tool(&["sync"])
+        .code(1)
+        .stdout(contains("--rewritten upstream=<rev>"));
+    f.tool(&["start", "--rewritten", &format!("upstream={t}")])
+        .success();
+    f.tool(&["finish"]).success();
+    let description = f.forge().mr(open_number(f.forge())).description;
+    assert!(
+        description.contains(&format!(
+            "taken over a rewrite of the upstream's branch, which no longer contains the last synced commit {}",
+            &l[..12]
+        )),
+        "{description}"
+    );
+
+    // The open merge request takes the rewritten upstream, so sync leaves
+    // nothing out.
+    let out = stdout(&f.tool(&["sync"]).success());
+    assert!(
+        out.contains(&format!(
+            "upstream: rewritten, and the open update takes it at {}",
+            &t[..12]
+        )),
+        "{out}"
+    );
+    merge_on_fake(env, f.forge(), open_number(f.forge()), How::MergeCommit);
+    let status = env.tool_json(&f.down, &["status", "--json"], 0);
+    assert_eq!(status["upstreams"][0]["state"], "current");
+    assert_eq!(status["upstreams"][0]["last_synced"], t.as_str());
+}
+
+#[test]
+fn sync_names_a_rewrite_after_an_ordinary_merge_request_was_opened() {
+    let f = Fork::merge_request();
+    let env = &f.env;
+    let before = env.rev(&f.up.work, "HEAD");
+    started(&f);
+    f.tool(&["finish"]).success();
+    merge_on_fake(env, f.forge(), open_number(f.forge()), How::MergeCommit);
+    env.push_upstream(&f.up, &[("x.txt", "x\n")], "upstream: x");
+    f.tool(&["start"]).success();
+    f.tool(&["finish"]).success();
+
+    // The upstream rewrites its branch while the merge request waits: the
+    // target it takes is on the old line.
+    env.git(&f.up.work, &["reset", "-q", "--hard", &before]);
+    env.commit(&f.up.work, &[("r.txt", "r\n")], "upstream: rebuilt");
+    env.git(
+        &f.up.work,
+        &["push", "-q", "--force", "origin", "HEAD:main"],
+    );
+    let out = stdout(&f.tool(&["sync"]).code(1));
+    assert!(
+        out.contains("left out: upstream 'upstream' was rewritten"),
+        "{out}"
+    );
+    assert!(!out.contains("the open update takes it"), "{out}");
+}

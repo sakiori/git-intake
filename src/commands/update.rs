@@ -13,7 +13,7 @@ use crate::commands::merge_request;
 use crate::commands::{catch_up, port_plan};
 use crate::config::{Config, Mode, PublishVia, Upstream};
 use crate::drift::{self, DriftState};
-use crate::git::{Git, abbrev};
+use crate::git::{Git, Output, abbrev};
 use crate::output::say;
 use crate::port::{self, PlanLine};
 use crate::repo::{Repo, bullet};
@@ -29,11 +29,19 @@ use crate::upstreams::{self, Fetches};
 /// `start`: fetches the selected upstreams and queues each one with work to
 /// do. A follow upstream gets a fixed target, the fetched tip or the commit
 /// its revision names, and is merged; a port upstream gets a plan of its
-/// pending commits, and the update stops for the plan to be edited.
-pub fn start(repo: &Repo, targets: &[UpstreamTarget]) -> Result<Exit> {
+/// pending commits, and the update stops for the plan to be edited. The
+/// upstreams in `rewritten` count as named, each with its revision, and are
+/// taken although their branch was rewritten.
+pub fn start(
+    repo: &Repo,
+    targets: &[UpstreamTarget],
+    rewritten: &[UpstreamTarget],
+) -> Result<Exit> {
     if let Some(state) = repo.state()? {
         refuse_in_progress(&state)?;
     }
+    let accepted = |name: &str| rewritten.iter().any(|t| t.name == name);
+    let targets: Vec<&UpstreamTarget> = targets.iter().chain(rewritten).collect();
     let names: Vec<String> = targets.iter().map(|t| t.name.clone()).collect();
     let mut repeated: Vec<&str> = names
         .iter()
@@ -111,7 +119,20 @@ pub fn start(repo: &Repo, targets: &[UpstreamTarget]) -> Result<Exit> {
             within_limit: true,
         };
         let queued = match up.mode {
-            Mode::Follow => queue_follow(repo, &base, up, latest.get(&up.name), fetched, rev)?,
+            Mode::Follow => queue_follow(
+                repo,
+                &base,
+                up,
+                latest.get(&up.name),
+                fetched,
+                rev,
+                accepted(&up.name),
+            )?,
+            Mode::Port if accepted(&up.name) => Queued::Refused(format!(
+                "upstream '{}' is in port mode, which takes no --rewritten: list the commits its rewrite left \
+                 off the branch under `retired` in its journal (see Recovering from a rewrite)",
+                up.name
+            )),
             Mode::Port => queue_port(
                 repo,
                 &base,
@@ -270,6 +291,9 @@ pub enum Queued {
 /// The target is the commit `rev` names, the newest release tag on the
 /// fetched branch when the upstream has a `tags` pattern, or the fetched
 /// tip. The upstream tag that names it goes into the sync record.
+///
+/// A rewritten upstream is refused unless `rewritten` accepts its rewrite;
+/// its merge then takes the last synced commit as its base.
 pub fn queue_follow(
     repo: &Repo,
     base: &str,
@@ -281,16 +305,47 @@ pub fn queue_follow(
         within_limit,
     }: Fetched,
     rev: Option<String>,
+    rewritten: bool,
 ) -> Result<Queued> {
     let git = &repo.git;
     let d = drift::evaluate(git, base, up, last, Ok(tip))?;
-    if d.state == DriftState::Rewritten {
-        return Ok(Queued::Refused(format!(
-            "upstream '{}' was rewritten: {}",
-            up.name,
-            d.detail.unwrap_or_default()
-        )));
-    }
+    let merge_base = match (d.state == DriftState::Rewritten, rewritten) {
+        (false, false) => None,
+        (true, false) => {
+            return Ok(Queued::Refused(format!(
+                "upstream '{}' was rewritten: {}",
+                up.name,
+                d.detail.unwrap_or_default()
+            )));
+        }
+        (false, true) => {
+            let why = match &d.last_synced {
+                Some(last) => format!(
+                    "{} contains its last synced commit {}",
+                    up.source(),
+                    abbrev(last)
+                ),
+                None => "it has no last synced commit".to_string(),
+            };
+            return Ok(Queued::Refused(format!(
+                "upstream '{}' was not rewritten: {why}; name it without --rewritten",
+                up.name
+            )));
+        }
+        (true, true) => {
+            let last = d.last_synced.clone().unwrap_or_default();
+            if !git.object_exists(&last)? {
+                return Ok(Queued::Refused(format!(
+                    "upstream '{}': its last synced commit {} is not in this repository, so the merge has no \
+                     base to take the downstream's changes from; fetch the integration branch's full history \
+                     and run the command again",
+                    up.name,
+                    abbrev(&last)
+                )));
+            }
+            Some(last)
+        }
+    };
     let pattern = match up.tags.as_deref().map(TagPattern::parse).transpose() {
         Ok(pattern) => pattern,
         Err(why) => bail!("upstream '{}' tags: {why}", up.name),
@@ -360,6 +415,18 @@ pub fn queue_follow(
             abbrev(last)
         )));
     }
+    if let Some(last) = &merge_base
+        && git.is_ancestor(&target, base)?
+    {
+        return Ok(Queued::Refused(format!(
+            "upstream '{}': the integration branch already contains the target {}, which lacks the last synced \
+             commit {}, so taking it changes nothing and the upstream stays rewritten; name a commit of the \
+             rewritten branch the integration branch lacks",
+            up.name,
+            described(&target, named),
+            abbrev(last)
+        )));
+    }
     if matches!(d.state, DriftState::Current | DriftState::Behind)
         && git.is_ancestor(&target, base)?
     {
@@ -370,6 +437,7 @@ pub fn queue_follow(
         )));
     }
     if let Some(last) = &d.last_synced
+        && merge_base.is_none()
         && !git.is_ancestor(last, &target)?
     {
         return Ok(Queued::Refused(format!(
@@ -394,6 +462,7 @@ pub fn queue_follow(
                 tag,
                 chosen,
                 previous: d.last_synced.clone(),
+                merge_base,
                 kind,
                 head_before: None,
                 merge_commit: None,
@@ -668,15 +737,26 @@ fn merge_follow(
 ) -> Result<Option<Exit>> {
     let wt = Git::worktree(&state.worktree);
     let up = upstream_of(state, i)?;
-    let (target, tag, chosen, kind) = {
+    let (target, tag, chosen, kind, merge_base) = {
         let f = follow_of(state, i)?;
-        (f.target.clone(), f.tag.clone(), f.chosen, f.kind)
+        (
+            f.target.clone(),
+            f.tag.clone(),
+            f.chosen,
+            f.kind,
+            f.merge_base.clone(),
+        )
     };
     let tag = tag.as_deref();
+    let record = Trailers {
+        tag,
+        chosen,
+        merge_base: merge_base.as_deref(),
+    };
 
     // A merge that completed before the state could be saved.
     if carries_record(&wt, &up, &target, tag)? {
-        let commit = confirm_merged(&wt, &up, &target, tag, chosen)?;
+        let commit = confirm_merged(&wt, &up, &target, record)?;
         mark_merged(repo, state, i, commit)?;
         return Ok(None);
     }
@@ -694,33 +774,47 @@ fn merge_follow(
         wt.run(&["merge", "--abort"])?;
     }
 
-    let msg = merge_message(&repo.git, &up, &target, tag, chosen)?;
+    let msg = merge_message(&repo.git, &up, &target, record)?;
     let head_before = wt.line(&["rev-parse", "HEAD"])?;
     follow_mut(state, i)?.head_before = Some(head_before);
     repo.save_state(state)?;
-    say!(
-        "{}: merging {} at {}",
-        up.name,
-        up.source(),
-        abbrev(&target)
-    );
+    match &merge_base {
+        None => say!(
+            "{}: merging {} at {}",
+            up.name,
+            up.source(),
+            abbrev(&target)
+        ),
+        Some(base) => say!(
+            "{}: merging {} at {} over its rewrite, with the last synced commit {} as the merge base",
+            up.name,
+            up.source(),
+            abbrev(&target),
+            abbrev(base)
+        ),
+    }
 
     let failure = match kind {
         MergeKind::Root | MergeKind::Subtree => {
-            let mut args: Vec<String> = ["merge", "--no-ff", "--no-log", "--no-edit"]
-                .map(String::from)
-                .to_vec();
-            if kind == MergeKind::Subtree {
-                args.push("-X".into());
-                args.push(format!(
-                    "subtree={}",
-                    up.path.as_deref().unwrap_or_default()
-                ));
-            }
-            args.extend(["-m".to_string(), msg, target.clone()]);
             let output_path = merge_output_path(repo, &up.name);
             repo.paths.remove(&output_path)?;
-            let out = wt.raw(&args)?;
+            let out = match &merge_base {
+                Some(base) => merge_over(&wt, &up, &target, base, &msg)?,
+                None => {
+                    let mut args: Vec<String> = ["merge", "--no-ff", "--no-log", "--no-edit"]
+                        .map(String::from)
+                        .to_vec();
+                    if kind == MergeKind::Subtree {
+                        args.push("-X".into());
+                        args.push(format!(
+                            "subtree={}",
+                            up.path.as_deref().unwrap_or_default()
+                        ));
+                    }
+                    args.extend(["-m".to_string(), msg, target.clone()]);
+                    wt.raw(&args)?
+                }
+            };
             save_merge_output(&output_path, &out)?;
             (!out.success()).then_some(out)
         }
@@ -732,7 +826,7 @@ fn merge_follow(
 
     match failure {
         None => {
-            let commit = confirm_merged(&wt, &up, &target, tag, chosen)?;
+            let commit = confirm_merged(&wt, &up, &target, record)?;
             mark_merged(repo, state, i, commit)?;
             Ok(None)
         }
@@ -762,6 +856,38 @@ fn follow_mut(state: &mut UpdateState, i: usize) -> Result<&mut FollowMerge> {
         Work::Follow(f) => Ok(f),
         Work::Port(_) => bail!("upstream '{name}' is not merged in follow mode"),
     }
+}
+
+/// Merges `target` into the worktree's HEAD with `base` as the merge base,
+/// under the upstream's path when it has one, and commits it with `msg` when
+/// it is clean. A conflicted merge, or one whose commit failed, is left in
+/// progress as `git merge` leaves it, for `continue` to conclude. Returns
+/// what git printed, rerere's report included, with the merge's status.
+fn merge_over(wt: &Git, up: &Upstream, target: &str, base: &str, msg: &str) -> Result<Output> {
+    let mut args = vec!["merge-recursive".to_string()];
+    if let Some(path) = &up.path {
+        args.push(format!("--subtree={path}"));
+    }
+    args.extend([base.to_string(), "--".into(), "HEAD".into(), target.into()]);
+    let mut out = wt.raw(&args)?;
+    if !matches!(out.code, Some(0 | 1)) {
+        return Ok(out);
+    }
+    for (name, content) in [
+        ("MERGE_HEAD", format!("{target}\n")),
+        ("MERGE_MSG", msg.to_string()),
+    ] {
+        let path = wt.line(&["rev-parse", "--path-format=absolute", "--git-path", name])?;
+        fs::write(&path, content).with_context(|| format!("cannot write {path}"))?;
+    }
+    let rerere = wt.raw(&["rerere"])?;
+    out.stdout.push_str(&rerere.stdout);
+    out.stderr.push_str(&rerere.stderr);
+    if !out.success() {
+        return Ok(out);
+    }
+    let commit = wt.raw(&["commit", "--no-edit", "-m", msg])?;
+    Ok(if commit.success() { out } else { commit })
 }
 
 /// Where a merge's output is kept until the update's state records it.
@@ -905,13 +1031,8 @@ fn carries_record(wt: &Git, up: &Upstream, target: &str, tag: Option<&str>) -> R
 /// Checks that HEAD is a complete merge of the upstream before it is counted
 /// as merged: the sync record names the upstream and target, the target is
 /// merged, and a path upstream's path exists. Returns HEAD.
-fn confirm_merged(
-    wt: &Git,
-    up: &Upstream,
-    target: &str,
-    tag: Option<&str>,
-    chosen: Option<Chosen>,
-) -> Result<String> {
+fn confirm_merged(wt: &Git, up: &Upstream, target: &str, record: Trailers) -> Result<String> {
+    let tag = record.tag;
     let head = wt.line(&["rev-parse", "HEAD"])?;
     let mut problems = Vec::new();
     if !carries_record(wt, up, target, tag)? {
@@ -938,7 +1059,7 @@ fn confirm_merged(
             abbrev(&head),
             wt.dir().display(),
             bullet(&problems),
-            sync_record::message(&up.name, &up.source(), abbrev(target), target, tag, chosen)
+            message(up, abbrev(target), target, record)
         );
     }
     Ok(head)
@@ -953,22 +1074,33 @@ pub fn upstream_of(state: &UpdateState, i: usize) -> Result<Upstream> {
         .with_context(|| format!("the update state names unknown upstream '{name}'"))
 }
 
-fn merge_message(
-    git: &Git,
-    up: &Upstream,
-    target: &str,
-    tag: Option<&str>,
+/// What the sync record of a follow upstream's merge says beyond its
+/// upstream and target.
+#[derive(Clone, Copy)]
+struct Trailers<'a> {
+    tag: Option<&'a str>,
     chosen: Option<Chosen>,
-) -> Result<String> {
-    let short = git.short(target)?;
-    Ok(sync_record::message(
+    /// The last synced commit a merge over a rewrite took as its base.
+    merge_base: Option<&'a str>,
+}
+
+fn merge_message(git: &Git, up: &Upstream, target: &str, record: Trailers) -> Result<String> {
+    Ok(message(up, &git.short(target)?, target, record))
+}
+
+fn message(up: &Upstream, short: &str, target: &str, record: Trailers) -> String {
+    let mut msg = sync_record::message(
         &up.name,
         &up.source(),
-        &short,
+        short,
         target,
-        tag,
-        chosen,
-    ))
+        record.tag,
+        record.chosen,
+    );
+    if let Some(base) = record.merge_base {
+        msg.push_str(&format!("{}: {base}\n", sync_record::REWRITTEN_TRAILER));
+    }
+    msg
 }
 
 fn print_conflict(state: &UpdateState, i: usize, stderr: &str, on_conflict: OnConflict) {
@@ -1072,16 +1204,21 @@ pub fn resume(repo: &Repo) -> Result<Exit> {
 fn conclude_merge(repo: &Repo, state: &mut UpdateState, i: usize) -> Result<()> {
     let wt = Git::worktree(&state.worktree);
     let up = upstream_of(state, i)?;
-    let (target, tag, chosen, head_before) = {
+    let (target, tag, chosen, head_before, merge_base) = {
         let f = follow_of(state, i)?;
         (
             f.target.clone(),
             f.tag.clone(),
             f.chosen,
             f.head_before.clone(),
+            f.merge_base.clone(),
         )
     };
-    let tag = tag.as_deref();
+    let record = Trailers {
+        tag: tag.as_deref(),
+        chosen,
+        merge_base: merge_base.as_deref(),
+    };
     if wt.merge_in_progress()? {
         if wt.commit("MERGE_HEAD")?.as_deref() != Some(target.as_str()) {
             bail!(
@@ -1099,7 +1236,7 @@ fn conclude_merge(repo: &Repo, state: &mut UpdateState, i: usize) -> Result<()> 
                 bullet(&unmerged)
             );
         }
-        let msg = merge_message(&repo.git, &up, &target, tag, chosen)?;
+        let msg = merge_message(&repo.git, &up, &target, record)?;
         wt.run(&["commit", "--no-edit", "-m", &msg])?;
     } else {
         let head = wt.line(&["rev-parse", "HEAD"])?;
@@ -1113,7 +1250,7 @@ fn conclude_merge(repo: &Repo, state: &mut UpdateState, i: usize) -> Result<()> 
             );
         }
     }
-    let commit = confirm_merged(&wt, &up, &target, tag, chosen)?;
+    let commit = confirm_merged(&wt, &up, &target, record)?;
     mark_merged(repo, state, i, commit)
 }
 

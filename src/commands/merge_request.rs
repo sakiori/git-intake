@@ -642,8 +642,20 @@ fn upstream_lines(git: &Git, state: &UpdateState) -> Result<Vec<String>> {
                     .as_deref()
                     .map(|t| format!(", tag {t}"))
                     .unwrap_or_default();
+                let rewrite = f
+                    .merge_base
+                    .as_deref()
+                    .map(|l| {
+                        format!(
+                            "; taken over a rewrite of the upstream's branch, which no longer contains the last \
+                             synced commit {}, merged with it as the base, so the count is of every commit of the \
+                             rebuilt branch the integration branch lacked",
+                            abbrev(l)
+                        )
+                    })
+                    .unwrap_or_default();
                 lines.push(format!(
-                    "`{}` from {source}: {range} ({} commit{}{tag})",
+                    "`{}` from {source}: {range} ({} commit{}{tag}){rewrite}",
                     q.name,
                     f.commits,
                     plural(f.commits)

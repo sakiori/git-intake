@@ -307,7 +307,7 @@ From a linked worktree, git cannot locate a main worktree whose git directory li
 - the integration tip cannot be fetched, or its configuration names another integration branch or publish remote (see *The integration tip*);
 - the repository is a shallow clone (every command but `abort` refuses one, naming `git fetch --unshallow`);
 - in merge-request mode, the forge cannot be reached as `finish` needs it, for example without a token, or the update's merge request is open, which `sync` carries on and `abort --merge-request` withdraws;
-- a selected upstream is unknown, named more than once, cannot be fetched, or was rewritten;
+- a selected upstream is unknown, named more than once, cannot be fetched, or was rewritten, unless `--rewritten` accepts the rewrite (see *Taking a rewritten upstream*);
 - a revision named for an upstream is refused (see *Choosing a target*), or the upstream's tags cannot be listed;
 - an upstream with `tags`, named without a revision, has no release tag on its fetched branch (see *Release tags*);
 - a path upstream without a sync record finds its path holding content unrelated to the upstream's history, or a file where a directory of its path would go;
@@ -435,7 +435,7 @@ The commit must be on the fetched upstream branch, the only one fetched. With `L
 
 - a target older than `L` is refused, because an update never moves an upstream back;
 - a target the integration branch already contains, such as `L`, is reported as current;
-- a target that does not contain `L`, such as a side branch the upstream merged after `L`, is refused;
+- a target that does not contain `L`, such as a side branch the upstream merged after `L`, is refused, except with `--rewritten` on a branch that no longer contains `L` (see *Taking a rewritten upstream*);
 - otherwise the upstream is queued at that target.
 
 The sync record names the target and an upstream tag pointing at it, if any; `status` and `report` show that tag, or else the revision unless it is the target's id. `status` then counts the upstream `behind` by the commits up to the fetched tip, or with `tags` up to the newest release.
@@ -490,6 +490,22 @@ upstream: takes v1.2.3-nightly.20260102.8, predicted to conflict in 120 files, w
 ```
 
 A named revision overrides the limit. `status` counts `BEHIND` against the newest tag; `status --check` names and predicts the tag an update would take, which `status --json` writes as `next_tag`, `next_target` and `next_within_limit`.
+
+### Taking a rewritten upstream
+
+A follow upstream whose branch no longer contains its last synced commit `L` was rewritten, as when the upstream rebuilt its branch on a newer base. `status` shows it as `rewritten`, and `start` and `sync` refuse it. To take it in one update, name it with the commit to take:
+
+```sh
+git intake start --rewritten upstream=v3.0.0
+```
+
+`--rewritten UPSTREAM=REV` names the upstream as `UPSTREAM=REV` does, and repeats for several. REV resolves as under *Choosing a target* and must be on the fetched branch, but need not contain `L`; a commit `L` contains or the integration branch already contains is refused, and REV overrides `tags` and `max_conflicts`. The acknowledgement holds for that update only.
+
+The merge takes `L` as its base instead of git's merge base: the result is the target's tree with the downstream's changes since `L` applied, as `git merge-tree --merge-base=<L> <update head> <target>` computes it, under the path for a path upstream. A plain merge would take an old commit both lines share as its base and conflict wherever the upstream's old and new forms of a file differ; this one conflicts only where the downstream changed what the upstream changed between `L` and the target. A conflict stops it with status 1 as any merge does; resolve, stage and run `continue`. A clean merge is committed with `git commit`, so it runs the `pre-commit` hook where `git merge` runs `pre-merge-commit`. The merge commit has the update branch head and the target as parents and carries the usual sync record with an `Intake-Rewritten: <L>` trailer; the merge request's description says that the update was taken over a rewrite, from `L`. The target becomes the last synced commit, so `status` reads the upstream as current and the next update is an ordinary one; `GIT_INTAKE_UPSTREAM_<NAME>_PREVIOUS`, `delta` and `report` measure this update from `L`.
+
+`start` refuses `--rewritten` for an upstream that was not rewritten and for a port upstream (see *Recovering from a rewrite*). It also refuses when the repository lacks `L`'s commit: without `L` nothing tells the downstream's changes from the upstream's, and a merge from an older base would bring back the conflicts above, so fetch the integration branch's full history first.
+
+`sync` never takes a rewritten upstream: it leaves it out, names this command and exits 1, except while the open merge request takes the upstream.
 
 ### Port mode
 
@@ -696,7 +712,7 @@ In **merge-request mode** `sync` runs no install command and no check: the merge
 
 In **push mode**, `sync` starts the update, runs `verify`, and when the checks pass runs `finish`.
 
-An upstream `start` would refuse on its own (unfetchable, without a release, rewritten, or whose path cannot take it) is left out and named, and the run exits 1. Port upstreams are never taken; those with pending commits are named.
+An upstream `start` would refuse on its own (unfetchable, without a release, rewritten, or whose path cannot take it) is left out and named, and the run exits 1; a rewritten one is named with `start --rewritten` (see *Taking a rewritten upstream*), and is not left out while the open merge request takes it. Port upstreams are never taken; those with pending commits are named.
 
 A conflict, or failed checks in push mode, stops `sync` as it stops `start`, with status 1 and the update in progress. A person then runs `sync` in their own clone, meets the same stop, resolves it, and runs `continue` and `finish`, which for an open merge request pushes to it. Every other end, refusals included, removes the update `sync` created, so the next run meets the same situation.
 
@@ -848,6 +864,8 @@ Intake-Tag: v2.3.0
 Intake-Chosen: newest-release
 ```
 
+A merge that took a rewritten upstream also carries `Intake-Rewritten: <the last synced commit it took as its merge base>` (see *Taking a rewritten upstream*).
+
 `Intake-Tag` names an upstream tag at the target, fixed by `start`, and is absent when none points there. It is the tag a revision named (whatever its name), the release `tags` selected, or else, of the tags at the target, the highest version among those matching `tags` and read as under *Release tags* (prereleases and build metadata allowed), or else the highest among names that are a semantic version with an optional `v` or `V`. Other names, such as `archive/2024`, and any name with a comma are not recorded.
 
 `Intake-Chosen` names the rule by which the tool chose the target: `newest-release` (`tags`), `conflict-limit` (`max_conflicts`) or `branch-tip` (the fetched tip of an upstream without `tags`). A merge of a named revision carries none, even of the release the rules would take, and neither do merges made by earlier releases. Only a merge with it leaves a merge request replaceable by `replace_after`.
@@ -867,7 +885,7 @@ A port's journal commit is titled `sync(<name>): record <n> port decisions` or `
 
 The tool reads its history along the **integration line**: the first-parent line of the integration branch, where each merge is followed by the commits its second parent brought in along that parent's first-parent line (`git rev-list --first-parent <merge>^1..<merge>^2`). So the tool's merges count whether an update was pushed, merged by fast-forward, or merged with a merge commit. A catch-up merge among those commits is followed in turn along its second parent, at any depth, down to what the first-parent merge's first parent contains, so an update that caught up counts as if merged straight in. The `Intake-Catch-Up` trailer is as trustworthy as the sync records beside it: both are trailers the tool writes in history it does not police. Any other merge counts at that one level only, and a sync merge brings in nothing of its own.
 
-A follow upstream's **last synced commit** is the target of its newest sync record on the integration line that no other of its records' targets contains, so an older record merged later never moves it back; it is stored nowhere else. Without a record it comes from the history, from the integration branch and that upstream's branch alone: for a root upstream the newest upstream commit the integration branch contains; for a path upstream the second parent of the newest merge on the integration line whose second parent belongs to the upstream's branch and which changes its path, as `git subtree add` or `pull` leaves, so a shared template does not count, and the import still counts after another upstream merges this one's history. `status` says so, and `status --json` marks the source `history` instead of `record`; the first update writes a record. Records inside a configured upstream's fetched branch, as a stacked branch inherits, are not this repository's and are skipped. When the upstream's branch no longer contains its last synced commit, it was rewritten: `status` reports it and `start` refuses it.
+A follow upstream's **last synced commit** is the target of its newest sync record on the integration line that no other of its records' targets contains, so an older record merged later never moves it back; it is stored nowhere else. Without a record it comes from the history, from the integration branch and that upstream's branch alone: for a root upstream the newest upstream commit the integration branch contains; for a path upstream the second parent of the newest merge on the integration line whose second parent belongs to the upstream's branch and which changes its path, as `git subtree add` or `pull` leaves, so a shared template does not count, and the import still counts after another upstream merges this one's history. `status` says so, and `status --json` marks the source `history` instead of `record`; the first update writes a record. Records inside a configured upstream's fetched branch, as a stacked branch inherits, are not this repository's and are skipped. When the upstream's branch no longer contains its last synced commit, it was rewritten: `status` reports it and `start` refuses it unless `--rewritten` accepts it (see *Taking a rewritten upstream*). The target of that merge is then the last synced commit: its record is the newest, and no other record's target contains it.
 
 ## Downstream releases
 
@@ -1060,7 +1078,7 @@ With `[release]`, `status` shows the release state as `release next` does.
 
 | Command | Purpose |
 | --- | --- |
-| `start [UPSTREAM[=REV]...]` | Starts an update (see *The update cycle*), taking a follow upstream at REV (see *Choosing a target*) or limiting a port plan to the commits REV contains. |
+| `start [UPSTREAM[=REV]...] [--rewritten UPSTREAM=REV]...` | Starts an update (see *The update cycle*), taking a follow upstream at REV (see *Choosing a target*) or limiting a port plan to the commits REV contains; `--rewritten` takes a rewritten follow upstream at REV (see *Taking a rewritten upstream*). |
 | `continue` | Carries out an edited plan, or concludes a merge, copy or catch-up merge stopped on conflicts, and takes in the rest; one concluded by hand with its trailers is accepted. |
 | `abort [--merge-request]` | Removes the update; with `--merge-request` also withdraws its merge request (see *Abort*). |
 | `verify [--only NAME]... \| [--skip NAME]...` | Runs `install` and the checks and records the verified commit; `--only` and `--skip` make a partial run (see *Running some of the checks*). |
@@ -1149,7 +1167,7 @@ One object: `tip`, the publish remote's integration tip; `versioning`, `dated` o
 | --- | --- |
 | 0 | Success. |
 | 1 | A negative result: `status --check` found drift or pending port commits; `status`, `log` or `branches` could not fetch an upstream; a `doctor` check failed; `verify` failed, partial runs included; `start` or `continue` stopped on conflicts or a copy's failed commit; `finish` stopped on a catch-up merge's conflicts or failed checks, or because the integration branch moved again while it made or verified one; `sync` stopped on a conflict or failed checks, found a replacement conflicting, or left out a follow upstream; `land` met a failed or canceled pipeline or a conflicted catch-up merge; `release tag` found an unpublished release at the tip, or with `--dry-run` that the token may not create the tag; `release check` found a problem. An open merge request is not a negative result. |
-| 2 | An error: invalid configuration or usage; a refused command (such as `start` with an unfetchable upstream, `continue` with an invalid plan, `verify` with an unknown check, `finish` on an unverified update in push mode or a head with only a partial run, a forge whose merge settings do not qualify or no token, `sync` on a rewritten merge request or a declined branch, `sync` in merge-request mode, `land` pushing with the job token, `release tag` without a token or on a remote on neither forge, any command in a shallow clone); a forge that rejected the token or a request; a push of the update's branch rejected because another run pushed first; a release tag another run created first, or whose creation the forge refused; a release that breaks the order or whose name exists; a forge whose releases `release tag` or `release check` cannot read, or that hides them from `release next`; a catch-up refused because the integration branch was rewritten or changes what the update means; `delta` on a commit it cannot compare; `land` refused, refused a merge, stopped by another run's pause, or given up after its timeout or failed reads; output that cannot be written; a git failure, an unfetchable publish remote and a rejected push included (run `finish` again after it). |
+| 2 | An error: invalid configuration or usage; a refused command (such as `start` with an unfetchable or rewritten upstream, `start --rewritten` for an upstream that was not rewritten or is in port mode, `continue` with an invalid plan, `verify` with an unknown check, `finish` on an unverified update in push mode or a head with only a partial run, a forge whose merge settings do not qualify or no token, `sync` on a rewritten merge request or a declined branch, `sync` in merge-request mode, `land` pushing with the job token, `release tag` without a token or on a remote on neither forge, any command in a shallow clone); a forge that rejected the token or a request; a push of the update's branch rejected because another run pushed first; a release tag another run created first, or whose creation the forge refused; a release that breaks the order or whose name exists; a forge whose releases `release tag` or `release check` cannot read, or that hides them from `release next`; a catch-up refused because the integration branch was rewritten or changes what the update means; `delta` on a commit it cannot compare; `land` refused, refused a merge, stopped by another run's pause, or given up after its timeout or failed reads; output that cannot be written; a git failure, an unfetchable publish remote and a rejected push included (run `finish` again after it). |
 | 129, 130, 143 | `land` stopped by SIGHUP, SIGINT or SIGTERM, with its pause ended. |
 
 `env -- <command>` exits with the command's status, or with status 2 without running it when it cannot read the variables.
@@ -1327,7 +1345,7 @@ The tool does not hide its token variables from the checks, which would not prot
 - In push mode, only a commit `verify` passed reaches the integration branch. In merge-request mode, only a tree the forge's required pipeline tested can be merged, by anyone the forge's rules bind: the tool publishes only to a forge whose settings guarantee it, read before every push. The update's branch only moves forward, and a branch the tool did not leave is never deleted or overwritten; deletions go under a lease on the commit read.
 - The forge's token is read from the environment only, sent only to the API of the publish remote's own host, and never printed or stored; the publication setting is read from the integration tip, never from an update's head. The release commands only read the forge, except the tag `release tag` creates.
 - The tool never adds or changes a git remote, and never fetches an upstream through one.
-- A rewritten upstream is detected from the sync record or the port journal and copies, and is not taken.
+- A rewritten upstream is detected from the sync record or the port journal and copies, and is not taken unless its owner accepts the rewrite for one update with `start --rewritten`.
 - The configuration and a port's journal are read at the publish remote's integration tip, never from a local branch, a working copy or the tree being taken in.
 
 ## License

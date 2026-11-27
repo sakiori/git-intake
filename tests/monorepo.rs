@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::fs;
+
 use common::{How, Mono, PUBLISH_BY_PUSH, merge_on_fake, mono_config, open_number, stdout};
 use predicates::str::contains;
 
@@ -418,4 +420,59 @@ fn paths_imported_through_a_merge_request_merged_with_a_merge_commit_stay_import
         subject.starts_with("sync(app-a): merge app-a/main at "),
         "{subject}"
     );
+}
+
+#[test]
+fn an_accepted_rewrite_merges_under_the_path_over_the_last_synced_commit() {
+    let m = imported();
+    let env = &m.env;
+    let first = env.rev(&m.a.work, "HEAD");
+    let l = env.push_upstream(
+        &m.a,
+        &[("a.txt", "a1\na2-old\na3\n"), ("o.txt", "old\n")],
+        "app-a: release 1",
+    );
+    m.import_all();
+    pull(&m);
+    m.land(
+        &[("apps/a/a.txt", "a1-mono\na2-old\na3\n")],
+        "mono: adapt a",
+    );
+
+    env.git(&m.a.work, &["reset", "-q", "--hard", &first]);
+    let t = env.commit(
+        &m.a.work,
+        &[("a.txt", "a1-up\na2-new\na3\n"), ("o.txt", "new\n")],
+        "app-a: release 3",
+    );
+    env.git(&m.a.work, &["push", "-q", "--force", "origin", "HEAD:main"]);
+    m.tool(&["start", "app-a"])
+        .code(2)
+        .stderr(contains("--rewritten app-a=<rev>"));
+
+    let out = stdout(
+        &m.tool(&["start", "--rewritten", &format!("app-a={t}")])
+            .code(1),
+    );
+    assert!(out.contains("  apps/a/a.txt  ("), "{out}");
+    assert!(!out.contains("o.txt"), "{out}");
+    let wt = env.update_worktree(&m.down);
+    assert_eq!(
+        fs::read_to_string(wt.join("apps/a/o.txt")).unwrap(),
+        "new\n"
+    );
+    fs::write(wt.join("apps/a/a.txt"), "a1-mono\na2-new\na3\n").unwrap();
+    env.git(&wt, &["add", "apps/a/a.txt"]);
+    m.tool(&["continue"]).success();
+    m.tool(&["verify"]).success();
+    m.tool(&["finish"]).success();
+
+    let msg = env.git(&m.publish, &["log", "-1", "--format=%B", "main"]);
+    assert!(msg.contains(&format!("Intake-Rewritten: {l}")), "{msg}");
+    assert_eq!(env.rev(&m.publish, "main^2"), t);
+    assert_eq!(at_tip(&m, "apps/a/a.txt").unwrap(), "a1-mono\na2-new\na3\n");
+    assert!(at_tip(&m, "a.txt").is_none());
+    let status = env.tool_json(&m.down, &["status", "--json"], 0);
+    assert_eq!(status["upstreams"][0]["state"], "current");
+    assert_eq!(status["upstreams"][0]["last_synced"], t.as_str());
 }

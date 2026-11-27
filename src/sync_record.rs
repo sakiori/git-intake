@@ -20,6 +20,9 @@ pub const TAKEN_TRAILER: &str = "Intake-Taken";
 /// Marks a catch-up merge, naming the integration branch whose tip it took
 /// into the update.
 pub const CATCH_UP_TRAILER: &str = "Intake-Catch-Up";
+/// Names the last synced commit that a sync merge of a rewritten upstream,
+/// whose branch no longer contains it, took as its merge base.
+pub const REWRITTEN_TRAILER: &str = "Intake-Rewritten";
 /// Names the rule by which the tool chose the target of a sync merge; a
 /// merge without it took a revision a person named, or was made by an
 /// earlier release.
@@ -113,6 +116,19 @@ pub fn catch_up_of(git: &Git, commit: &str) -> Result<Option<String>> {
         "log",
         "-1",
         &format!("--format=%(trailers:key={CATCH_UP_TRAILER},valueonly,separator=%x2C)"),
+        commit,
+        "--",
+    ])?;
+    Ok(Some(first_value(out.trim()).to_string()).filter(|v| !v.is_empty()))
+}
+
+/// The last synced commit a sync merge over a rewrite names in its
+/// [`REWRITTEN_TRAILER`], or `None`.
+pub fn rewritten_of(git: &Git, commit: &str) -> Result<Option<String>> {
+    let out = git.run(&[
+        "log",
+        "-1",
+        &format!("--format=%(trailers:key={REWRITTEN_TRAILER},valueonly,separator=%x2C)"),
         commit,
         "--",
     ])?;

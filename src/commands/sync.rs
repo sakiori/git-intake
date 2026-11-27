@@ -34,6 +34,7 @@ use crate::commands::update::{
 use crate::commands::{env, finish, replace, verify};
 use crate::config::{Config, Mode, PublishVia};
 use crate::description::{self, Targets};
+use crate::drift::{self, DriftState};
 use crate::forge::{Failure, Forge, MergeRequest, State, patiently};
 use crate::git::{Git, abbrev};
 use crate::output::{esay, say};
@@ -157,13 +158,16 @@ impl Plan {
 /// which `start` would refuse, were it the only one selected, is left out
 /// and named; a port upstream is never taken, and named when it has pending
 /// commits. `within_limit` says whether `max_conflicts` picks the targets, as
-/// it does for an update about to start.
+/// it does for an update about to start. A rewritten upstream that `open`,
+/// the update of the open merge request, takes at a commit of its fetched
+/// branch is named but not left out.
 fn plan(
     repo: &Repo,
     config: &Config,
     base: &str,
     fetches: &mut Fetches,
     within_limit: bool,
+    open: Option<&History>,
 ) -> Result<Plan> {
     let git = &repo.git;
     let mut tips = Vec::new();
@@ -227,6 +231,20 @@ fn plan(
                 ),
             },
             Mode::Follow => {
+                // Only an update that took the rewrite has its target on the
+                // fetched branch.
+                if let Some(f) = open.and_then(|h| h.follow(&up.name))
+                    && git.is_ancestor(&f.target, tip)?
+                    && drift::evaluate(git, base, up, latest.get(&up.name), Ok(tip))?.state
+                        == DriftState::Rewritten
+                {
+                    say!(
+                        "{}: rewritten, and the open update takes it at {}",
+                        up.name,
+                        abbrev(&f.target)
+                    );
+                    continue;
+                }
                 let tags = match UpstreamTags::list(git, up)? {
                     Ok(tags) => tags,
                     Err(why) => {
@@ -245,6 +263,7 @@ fn plan(
                         within_limit,
                     },
                     None,
+                    false,
                 )? {
                     Queued::Work(q) => plan.queue.push(*q),
                     Queued::Current(message) => say!("{message}"),
@@ -275,7 +294,7 @@ fn by_push(repo: &Repo, loaded: Loaded) -> Result<Exit> {
     } = loaded;
     crate::forge::warn_of_job_token_push(&repo.git, &config.publish.remote)?;
     let mut fetches = Fetches::new(repo);
-    let plan = plan(repo, &config, &base, &mut fetches, true)?;
+    let plan = plan(repo, &config, &base, &mut fetches, true, None)?;
     if plan.queue.is_empty() {
         nothing_behind(&plan);
         return Ok(plan.exit());
@@ -354,7 +373,7 @@ fn by_merge_request(repo: &Repo, loaded: Loaded) -> Result<Exit> {
             Caller::Sync(paused),
         );
     }
-    let plan = plan(repo, &config, &tip, &mut fetches, true)?;
+    let plan = plan(repo, &config, &tip, &mut fetches, true, None)?;
     let declined: Option<(MergeRequest, Targets)> = reqs
         .latest_ended()
         .filter(|m| m.state == State::Closed)
@@ -627,7 +646,7 @@ pub fn sync_open(
         let held = replace::screen(git, &config, &open_mr, &after, paused)?;
         // Nothing starts while the merge request is held, so no target is
         // worth a prediction per tag.
-        let plan = plan(repo, &config, tip, fetches, held.is_none())?;
+        let plan = plan(repo, &config, tip, fetches, held.is_none(), Some(&history))?;
         let decision = replace::decide(
             git,
             &config,
@@ -673,7 +692,7 @@ pub fn sync_open(
     // follow upstreams a plan left out in its status.
     let plan = match planned {
         Some(plan) => Some(plan),
-        None if waits => Some(plan(repo, &config, tip, fetches, false)?),
+        None if waits => Some(plan(repo, &config, tip, fetches, false, Some(&history))?),
         None => None,
     };
     if let (Some(plan), Caller::Sync(_)) = (&plan, caller) {
@@ -1030,6 +1049,7 @@ fn queued(
                     tag: f.tag.clone(),
                     chosen: None,
                     previous: d.previous.clone(),
+                    merge_base: sync_record::rewritten_of(git, &f.merge)?,
                     kind,
                     head_before: None,
                     merge_commit: Some(f.merge.clone()),

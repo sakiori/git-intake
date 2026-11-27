@@ -59,7 +59,10 @@ fn run(command: Command) -> anyhow::Result<Exit> {
         repo.refuse_shallow()?;
     }
     let result = match command {
-        Command::Start { upstreams } => commands::update::start(&repo, &upstreams),
+        Command::Start {
+            upstreams,
+            rewritten,
+        } => commands::update::start(&repo, &upstreams, &rewritten),
         Command::Continue => commands::update::resume(&repo),
         Command::Abort { merge_request } => commands::update::abort(&repo, merge_request),
         Command::Verify { only, skip } => commands::verify::run(&repo, &only, &skip),

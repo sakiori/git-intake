@@ -789,6 +789,9 @@ fn a_rewritten_port_upstream_is_reported_and_not_planned() {
         .code(2)
         .stderr(contains("upstream 'upstream' was rewritten"))
         .stderr(contains(c[1].as_str()));
+    f.tool(&["start", "--rewritten", "upstream=main"])
+        .code(2)
+        .stderr(contains("is in port mode, which takes no --rewritten"));
     env.assert_no_update(&f.down);
     f.tool(&["doctor"])
         .code(1)

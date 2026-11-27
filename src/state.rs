@@ -301,6 +301,10 @@ pub struct FollowMerge {
     pub chosen: Option<crate::sync_record::Chosen>,
     /// The last synced commit before this update, if any.
     pub previous: Option<String>,
+    /// The base the merge takes instead of git's merge base: the last synced
+    /// commit of an upstream whose rewrite `start --rewritten` accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_base: Option<String>,
     /// Upstream commits the base did not contain.
     pub commits: u64,
     pub kind: MergeKind,
@@ -955,6 +959,7 @@ mod tests {
                 tag: Some("v1.0".into()),
                 chosen: None,
                 previous: None,
+                merge_base: None,
                 commits: 3,
                 kind: MergeKind::Root,
                 head_before: None,
@@ -1095,6 +1100,7 @@ mod tests {
                     tag: None,
                     chosen: None,
                     previous: None,
+                    merge_base: None,
                     commits: 1,
                     kind: MergeKind::Root,
                     head_before: None,
@@ -1148,6 +1154,7 @@ mod tests {
                     tag: None,
                     chosen: None,
                     previous: None,
+                    merge_base: None,
                     commits: 1,
                     kind: MergeKind::Root,
                     head_before: None,

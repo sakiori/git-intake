@@ -97,9 +97,10 @@ pub fn evaluate(
     {
         return Ok(Drift {
             detail: Some(format!(
-                "{} no longer contains the last synced commit {}",
+                "{} no longer contains the last synced commit {}; {}",
                 up.source(),
-                abbrev(ls)
+                abbrev(ls),
+                rewritten_advice(up)
             )),
             last_synced: recorded,
             last_synced_source: Some(SyncSource::Record),
@@ -149,6 +150,14 @@ pub fn evaluate(
         state,
         detail,
     })
+}
+
+/// How to take a rewritten follow upstream.
+pub fn rewritten_advice(up: &Upstream) -> String {
+    format!(
+        "to accept the rewrite and take a commit of the rewritten branch, run `git intake start --rewritten {}=<rev>`",
+        up.name
+    )
 }
 
 /// For an upstream without a sync record: its last synced commit as the

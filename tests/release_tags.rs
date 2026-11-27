@@ -3,7 +3,9 @@
 
 mod common;
 
-use common::{Fork, stdout};
+use std::fs;
+
+use common::{FORK_FILE, Fork, stderr, stdout};
 use predicates::str::contains;
 
 /// Tags `commit` in the fork's upstream as `tag` and pushes the tag.
@@ -595,4 +597,161 @@ fn sync_with_a_current_merge_request_plans_nothing_within_the_limit() {
     assert!(!out.contains("upstream: takes"), "{out}");
     let trace = std::fs::read_to_string(trace).unwrap();
     assert!(!trace.contains("merge-tree"), "{trace}");
+}
+
+/// A fork of `v*` releases synced at `v1.0.0`, which changed `u1.txt` to
+/// `u3.txt` on the upstream's branch, with a change of its own to the line
+/// `two` of the fork's file. The upstream then rebuilt its branch on a newer
+/// base and released `v3.0.0`, which lacks `v1.0.0`: it brings the same
+/// files in another form and changes the line `two` too. Returns the
+/// commits of `v1.0.0` and `v3.0.0`.
+fn rebuilt_release(f: &Fork) -> (String, String) {
+    let env = &f.env;
+    f.reconfigure(
+        "mode = \"follow\"\n",
+        "mode = \"follow\"\ntags = \"v*\"\nmax_conflicts = 1\n",
+    );
+    let before = env.rev(&f.up.work, "HEAD");
+    let files = |content: &'static str| {
+        [
+            ("u1.txt", content),
+            ("u2.txt", content),
+            ("u3.txt", content),
+        ]
+    };
+    let l = env.push_upstream(&f.up, &files("old\n"), "upstream: release 1");
+    tag(f, "v1.0.0", &l);
+    cycle(f, &["start"]);
+    f.land(&[(FORK_FILE, "one\nTWO-fork\nthree\n")], "fork: change two");
+
+    env.git(&f.up.work, &["reset", "-q", "--hard", &before]);
+    env.commit(
+        &f.up.work,
+        &[("base.txt", "newer base\n")],
+        "upstream: newer base",
+    );
+    let mut rebuilt = files("new\n").to_vec();
+    rebuilt.push((FORK_FILE, "one\ntwo-upstream\nthree\n"));
+    let t = env.commit(&f.up.work, &rebuilt, "upstream: release 3");
+    env.git(
+        &f.up.work,
+        &["push", "-q", "--force", "origin", "HEAD:main"],
+    );
+    tag(f, "v3.0.0", &t);
+    (l, t)
+}
+
+#[test]
+fn a_rewritten_upstream_is_taken_only_when_its_rewrite_is_accepted() {
+    let f = Fork::new();
+    let env = &f.env;
+    let (l, t) = rebuilt_release(&f);
+    let advice = "git intake start --rewritten upstream=<rev>";
+
+    let refused = f.tool(&["start"]).code(2);
+    assert!(stderr(&refused).contains("upstream 'upstream' was rewritten"));
+    assert!(stderr(&refused).contains(advice), "{}", stderr(&refused));
+    f.tool(&["start", "upstream=v3.0.0"]).code(2);
+    env.assert_no_update(&f.down);
+    f.tool(&["status"]).success().stdout(contains(advice));
+    f.tool(&["doctor"]).code(1).stdout(contains(advice));
+    f.tool(&["sync"]).code(1).stdout(contains(advice));
+    env.assert_no_update(&f.down);
+    // git's own merge base is the commit the two lines share, so a plain
+    // merge conflicts in every file both forms of the upstream changed.
+    let plain = env.git_output(
+        &f.down,
+        &["merge-tree", "--write-tree", "--name-only", "main", &t],
+    );
+    assert!(String::from_utf8_lossy(&plain.stdout).contains("u1.txt"));
+
+    // Only the downstream's own change conflicts: the merge base is v1.0.0.
+    let base = f.tip();
+    let start = f.tool(&["start", "--rewritten", "upstream=v3.0.0"]).code(1);
+    let out = stdout(&start);
+    assert!(
+        out.contains(&format!(
+            "with the last synced commit {} as the merge base",
+            &l[..12]
+        )),
+        "{out}"
+    );
+    assert!(out.contains(&format!("  {FORK_FILE}  (")), "{out}");
+    assert!(!out.contains("u1.txt"), "{out}");
+    let wt = env.update_worktree(&f.down);
+    assert_eq!(fs::read_to_string(wt.join("u1.txt")).unwrap(), "new\n");
+    assert_eq!(
+        fs::read_to_string(wt.join("base.txt")).unwrap(),
+        "newer base\n"
+    );
+
+    fs::write(wt.join(FORK_FILE), "one\nTWO-fork\nthree\n").unwrap();
+    env.git(&wt, &["add", FORK_FILE]);
+    f.tool(&["continue"]).success();
+    let msg = env.git(&wt, &["log", "-1", "--format=%B"]);
+    assert!(msg.contains("Intake-Upstream: upstream"), "{msg}");
+    assert!(msg.contains(&format!("Intake-Target: {t}")), "{msg}");
+    assert!(msg.contains("Intake-Tag: v3.0.0"), "{msg}");
+    assert!(msg.contains(&format!("Intake-Rewritten: {l}")), "{msg}");
+    assert_eq!(env.rev(&wt, "HEAD^1"), base);
+    assert_eq!(env.rev(&wt, "HEAD^2"), t);
+
+    let vars = env.tool_json(&wt, &["env", "--json"], 0);
+    assert_eq!(vars["GIT_INTAKE_UPSTREAM_UPSTREAM_TARGET"], t.as_str());
+    assert_eq!(vars["GIT_INTAKE_UPSTREAM_UPSTREAM_PREVIOUS"], l.as_str());
+    f.tool(&["verify"]).success();
+    f.tool(&["finish"]).success();
+    f.pull();
+
+    let status = env.tool_json(&f.down, &["status", "--json"], 0);
+    let up = &status["upstreams"][0];
+    assert_eq!(up["state"], "current", "{up}");
+    assert_eq!(up["last_synced"], t.as_str());
+    assert_eq!(up["last_synced_tag"], "v3.0.0");
+    f.tool(&["doctor"]).success();
+    f.tool(&["start", "--rewritten", "upstream=v3.0.0"])
+        .code(2)
+        .stderr(contains("upstream 'upstream' was not rewritten"));
+
+    // The next release is an ordinary update again.
+    let next = push(&f, "next");
+    tag(&f, "v3.1.0", &next);
+    cycle(&f, &["start"]);
+    assert_eq!(env.rev(&f.publish, "main^2"), next);
+    assert_eq!(
+        fs::read_to_string(f.down.join(FORK_FILE)).unwrap(),
+        "one\nTWO-fork\nthree\n"
+    );
+    let status = env.tool_json(&f.down, &["status", "--json"], 0);
+    assert_eq!(status["upstreams"][0]["state"], "current");
+}
+
+#[test]
+fn a_rewritten_upstream_at_a_commit_the_integration_branch_has_is_refused() {
+    let f = Fork::new();
+    let env = &f.env;
+    rebuilt_release(&f);
+    // The rebuilt branch's new base reached the integration branch by hand.
+    let newer = env.rev(&f.up.work, "HEAD~1");
+    env.git(&f.down, &["fetch", "-q", &f.up.url(), "main"]);
+    env.git(
+        &f.down,
+        &[
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "fork: take the newer base",
+            &newer,
+        ],
+    );
+    env.git(&f.down, &["push", "-q", "origin", "main"]);
+
+    f.tool(&["start", "--rewritten", &format!("upstream={newer}")])
+        .code(2)
+        .stderr(contains(
+            "the integration branch already contains the target",
+        ))
+        .stderr(contains("the upstream stays rewritten"));
+    env.assert_no_update(&f.down);
 }
