@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1](https://gitlab.com/sakiori-oss/git-intake/compare/v0.7.0...v0.7.1) - 2026-11-28
+
+### Added
+
+- start --rewritten takes a follow upstream whose branch was rewritten
+
+### Fixed
+
+- land waits for the pipeline of the head after a push
+
 ## [0.7.0](https://gitlab.com/sakiori-oss/git-intake/compare/v0.6.0...v0.7.0) - 2026-11-18
 
 ### Added
