@@ -57,6 +57,9 @@ pub struct FakeMr {
     /// How many more reads report `pinned_head`, as a forge that has not
     /// processed a push yet does; `None` for all of them.
     pub lagging_reads: Option<usize>,
+    /// GitLab: a commit whose pipeline the forge still reports as the head's
+    /// for this many more reads, as one that has made none for a push yet.
+    pub lagging_pipeline: Option<(String, usize)>,
     /// GitLab: what the request asked for.
     pub squash: Option<bool>,
     pub remove_source_branch: Option<bool>,
@@ -586,6 +589,7 @@ impl FakeForge {
             ended: None,
             pinned_head: None,
             lagging_reads: None,
+            lagging_pipeline: None,
             fork: false,
             squash: None,
             remove_source_branch: None,
@@ -631,6 +635,14 @@ impl FakeForge {
         let mr = w.mrs.iter_mut().find(|m| m.number == number).unwrap();
         mr.pinned_head = Some(head.into());
         mr.lagging_reads = Some(reads);
+    }
+
+    /// Makes GitLab report the pipeline of `commit` as an open merge
+    /// request's `head_pipeline` for the next `reads` reads of it.
+    pub fn lag_pipeline(&self, number: u64, commit: &str, reads: usize) {
+        let mut w = self.world();
+        let mr = w.mrs.iter_mut().find(|m| m.number == number).unwrap();
+        mr.lagging_pipeline = Some((commit.into(), reads));
     }
 
     /// Answers the next requests to merge with these: status, message and
@@ -1257,10 +1269,20 @@ fn gitlab_single(w: &mut World, number: u64, bare: &Path, host: &str) -> Option<
         .iter()
         .find(|m| m.number == number)
         .map(|m| (head_of(m, bare), m.source.clone()))?;
+    let lagging = w.mrs.iter_mut().find(|m| m.number == number).and_then(|m| {
+        match m.lagging_pipeline.take() {
+            Some((commit, reads)) if reads > 0 => {
+                m.lagging_pipeline = Some((commit.clone(), reads - 1));
+                Some(commit)
+            }
+            _ => None,
+        }
+    });
+    let pipeline_of = lagging.unwrap_or_else(|| head.clone());
     let pipeline = if head.is_empty() {
         None
     } else {
-        read_pipeline(w, bare, &head, Some(&source))
+        read_pipeline(w, bare, &pipeline_of, Some(&source))
     };
     // What the read set off shows in the same answer.
     let mr = w.mrs.iter().find(|m| m.number == number)?.clone();
@@ -1277,7 +1299,7 @@ fn gitlab_single(w: &mut World, number: u64, bare: &Path, host: &str) -> Option<
     v["head_pipeline"] = match pipeline {
         Some(status) => json!({
             "id": 100 + mr.number,
-            "sha": head,
+            "sha": pipeline_of,
             "status": status,
             "web_url": format!("{host}/{OWNER}/{REPO}/-/pipelines/{}", 100 + mr.number),
         }),
@@ -1588,6 +1610,7 @@ fn gitlab(
                 ended: None,
                 pinned_head: None,
                 lagging_reads: None,
+                lagging_pipeline: None,
                 fork: false,
                 squash: body["squash"].as_bool(),
                 remove_source_branch: body["remove_source_branch"].as_bool(),
@@ -1966,6 +1989,7 @@ fn github(
                 ended: None,
                 pinned_head: None,
                 lagging_reads: None,
+                lagging_pipeline: None,
                 fork: false,
                 squash: None,
                 remove_source_branch: None,

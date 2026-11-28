@@ -1164,7 +1164,16 @@ fn land_stops_on_a_failed_pipeline_and_a_fix_carries_on() {
             &format!("HEAD:refs/heads/{MERGE_REQUEST_BRANCH}"),
         ],
     );
-    land(&f, &[]).success();
+    // The forge still shows the failed pipeline as the head's until it has made the fix's.
+    f.forge().lag_pipeline(number, &head, 2);
+    let out = stdout(&land(&f, &[]).success());
+    assert!(
+        out.contains(&format!(
+            "waiting for a pipeline of the head {}",
+            &fix[..12]
+        )),
+        "{out}"
+    );
     assert_eq!(env.rev(&f.publish, "main^2"), fix);
     // A canceled pipeline stops it the same way.
     let f = Fork::merge_request();

@@ -171,9 +171,15 @@ impl GitLab {
     }
 }
 
-/// The pipeline GitLab reports as a merge request's `head_pipeline`.
+/// The pipeline GitLab reports as a merge request's `head_pipeline`, when
+/// it is of the head: after a push GitLab keeps showing the previous head's
+/// until it has made the new one.
 fn head_pipeline(v: &Value) -> Option<Pipeline> {
     let p = v.get("head_pipeline").filter(|p| p.is_object())?;
+    let of = text(p, "sha");
+    if !of.is_empty() && of != text(v, "sha") {
+        return None;
+    }
     Some(Pipeline {
         state: pipeline_state(p.get("status").and_then(Value::as_str).unwrap_or_default()),
         url: text(p, "web_url"),
