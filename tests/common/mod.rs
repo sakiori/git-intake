@@ -51,6 +51,26 @@ const TOOL_CLEARED: &[&str] = &[
     "no_proxy",
 ];
 
+/// Starts `cmd` with the default action for the signals the tool watches, as
+/// a terminal starts it. The tool keeps a signal it was started ignoring
+/// ignored, and the runner may start the tests so, as a non-interactive
+/// shell starts a background job with SIGINT ignored.
+pub fn default_signals(cmd: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: between fork and exec the closure only calls `signal`, which is
+    // async-signal-safe.
+    unsafe {
+        cmd.pre_exec(|| {
+            for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+                if libc::signal(signal, libc::SIG_DFL) == libc::SIG_ERR {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+}
+
 pub struct Env {
     dir: TempDir,
     /// Variables every run of the tool gets, as a CI job gives them.
@@ -173,6 +193,7 @@ impl Env {
         for (k, v) in self.vars.borrow().iter() {
             cmd.env(k, v);
         }
+        default_signals(&mut cmd);
         cmd
     }
 

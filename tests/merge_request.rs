@@ -11,7 +11,8 @@ use std::path::Path;
 use common::forge::{Action, Step, TOKEN};
 use common::{
     BOT, Fork, How, MERGE_REQUEST_BRANCH, PAUSE_REF, dead_pause, dead_pause_in_flight,
-    merge_on_fake, open_number, record, stderr, stdout, survives_each_failed_request,
+    default_signals, merge_on_fake, open_number, record, stderr, stdout,
+    survives_each_failed_request,
 };
 use predicates::str::contains;
 use serde_json::json;
@@ -3009,6 +3010,7 @@ fn land_in_a_pause(
             None => cmd.env_remove(k),
         };
     }
+    default_signals(&mut cmd);
     let mut child = cmd
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
