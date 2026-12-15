@@ -6,6 +6,7 @@
 #![warn(clippy::print_stdout, clippy::print_stderr)]
 
 mod bump;
+mod changeset;
 mod cli;
 mod commands;
 mod config;

@@ -283,11 +283,12 @@ fn shown(at: jiff::Timestamp) -> String {
 
 /// Why the branch of the merge request whose update line is `history` is
 /// not untouched: a commit on the line that is neither a sync merge of a
-/// follow upstream nor a catch-up merge, a sync merge whose record does not
-/// show that the tool's rules chose its target, a sync merge of an upstream
-/// with `tags` that names no tag its newest-release rules admit as a target,
-/// or a merge whose tree is not the clean merge of its parents, which
-/// `conflicts` recomputes: one that needed a resolution or holds more.
+/// follow upstream, a catch-up merge nor the changeset commit the tool makes, a
+/// sync merge whose record does not show that the tool's rules chose its
+/// target, a sync merge of an upstream with `tags` that names no tag its
+/// newest-release rules admit as a target, or a merge whose tree is not the
+/// clean merge of its parents, which `conflicts` recomputes: one that needed
+/// a resolution or holds more.
 pub fn touched_branch(git: &Git, config: &Config, history: &History) -> Result<Option<String>> {
     for (commit, kind) in history.line.iter().zip(&history.kinds) {
         let (parents, path) = match kind {
@@ -299,6 +300,12 @@ pub fn touched_branch(git: &Git, config: &Config, history: &History) -> Result<O
                 )));
             }
             LineCommit::CatchUp { parents } => (parents, None),
+            LineCommit::Changeset { upstream } => {
+                match crate::changeset::touched(git, config, history, commit, upstream)? {
+                    Some(why) => return Ok(Some(why)),
+                    None => continue,
+                }
+            }
             LineCommit::SyncMerge {
                 upstream,
                 tag,

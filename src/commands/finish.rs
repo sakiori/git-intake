@@ -193,6 +193,7 @@ pub fn require_finishable(state: &UpdateState) -> Result<String> {
             open.join(", ")
         );
     }
+    crate::changeset::require_written(state)?;
     let head = clean_head(state, &Git::worktree(&state.worktree))?;
     let verified = state.verified_at(&head);
     if !verified && !catch_up::unverified_head(state, &head) {

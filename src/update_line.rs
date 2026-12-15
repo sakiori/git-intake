@@ -12,12 +12,14 @@
 //!
 //! The update's own commits are the sync merges, copies and changes to a
 //! port upstream's journal on that line: from them an update describes
-//! itself, whoever made it and wherever it is read.
+//! itself, whoever made it and wherever it is read. The changeset commits
+//! the tool writes are on the line too, but describe nothing.
 
 use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 
+use crate::changeset::TRAILER as CHANGESET_TRAILER;
 use crate::config::{Config, Mode};
 use crate::git::{Git, lines};
 use crate::port::{self, Decision};
@@ -127,6 +129,8 @@ pub enum LineCommit {
     },
     /// A catch-up merge, with its parents.
     CatchUp { parents: Vec<String> },
+    /// A commit that carries the changeset of a follow upstream's update.
+    Changeset { upstream: String },
     /// Anything else: a commit someone pushed, a merge the forge's update
     /// button made, a copy or a journal change of a port upstream.
     Other,
@@ -154,6 +158,16 @@ impl History {
 
     pub fn follow(&self, name: &str) -> Option<&FollowTaken> {
         self.follows.iter().find(|f| f.name == name)
+    }
+
+    /// The newest commit of the line that carries the changeset of the
+    /// upstream `name`.
+    pub fn changeset(&self, name: &str) -> Option<&str> {
+        self.line
+            .iter()
+            .zip(&self.kinds)
+            .find(|(_, k)| matches!(k, LineCommit::Changeset { upstream } if upstream == name))
+            .map(|(c, _)| c.as_str())
     }
 
     /// The names of the upstreams the update takes, in configuration order.
@@ -193,6 +207,14 @@ pub fn describe(git: &Git, config: &Config, head: &str, base: &str) -> Result<Hi
                     tag: (!e.tag.is_empty()).then(|| e.tag.clone()),
                     chosen: Chosen::parse(&e.chosen),
                     parents: e.parents.clone(),
+                }
+            } else if e.parents.len() == 1
+                && config
+                    .upstream(&e.changeset)
+                    .is_some_and(|u| u.mode == Mode::Follow)
+            {
+                LineCommit::Changeset {
+                    upstream: e.changeset.clone(),
                 }
             } else {
                 LineCommit::Other
@@ -349,6 +371,7 @@ struct Entry {
     tag: String,
     taken: String,
     chosen: String,
+    changeset: String,
 }
 
 /// The trailers of the commits of the line, in its order.
@@ -359,12 +382,13 @@ fn read_trailers(git: &Git, line: &[String]) -> Result<Vec<Entry>> {
     let input: String = line.iter().map(|c| format!("{c}\n")).collect();
     let trailer = |key: &str| format!("%(trailers:key={key},valueonly,separator=%x2C)");
     let format = format!(
-        "--format=%H%x1f%P%x1f%s%x1f{}%x1f{}%x1f{}%x1f{}%x1f{}%x1e",
+        "--format=%H%x1f%P%x1f%s%x1f{}%x1f{}%x1f{}%x1f{}%x1f{}%x1f{}%x1e",
         trailer(UPSTREAM_TRAILER),
         trailer(TARGET_TRAILER),
         trailer(TAG_TRAILER),
         trailer(TAKEN_TRAILER),
         trailer(CHOSEN_TRAILER),
+        trailer(CHANGESET_TRAILER),
     );
     let out = git.run_with_input(
         &[
@@ -394,6 +418,7 @@ fn read_trailers(git: &Git, line: &[String]) -> Result<Vec<Entry>> {
                 tag: first(f.next()?),
                 taken: first(f.next()?),
                 chosen: first(f.next()?),
+                changeset: first(f.next()?),
             })
         })
         .collect())

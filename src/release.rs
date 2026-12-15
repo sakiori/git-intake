@@ -276,18 +276,7 @@ impl UpstreamRelease {
     /// character of the name but ASCII letters, digits and `-` written `-`,
     /// so that it is valid build metadata.
     pub fn label(&self) -> String {
-        let name: String = self
-            .upstream
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '-' {
-                    c
-                } else {
-                    '-'
-                }
-            })
-            .collect();
-        format!("{name}-{}", self.version)
+        label(&self.upstream, &self.version)
     }
 
     /// The trailers that record it in a release tag's annotation.
@@ -525,6 +514,15 @@ pub fn semver_next(
 /// The largest change of the commits `commit` has and `previous` lacks,
 /// merges excluded.
 fn commits_bump(git: &Git, commit: &str, previous: Option<&str>) -> Result<Option<Bump>> {
+    Ok(messages(git, commit, previous)?
+        .iter()
+        .filter_map(|m| Bump::of_message(m))
+        .max())
+}
+
+/// The messages of the commits `commit` has and `previous` lacks, merges
+/// excluded, newest first.
+pub fn messages(git: &Git, commit: &str, previous: Option<&str>) -> Result<Vec<String>> {
     let not = previous.map(|p| format!("^{p}"));
     let mut args = vec!["log", "--no-merges", "-z", "--format=%H%n%B", commit];
     args.extend(not.as_deref());
@@ -533,8 +531,24 @@ fn commits_bump(git: &Git, commit: &str, previous: Option<&str>) -> Result<Optio
     Ok(out
         .split('\0')
         .filter(|r| !r.is_empty())
-        .filter_map(|r| Bump::of_message(r.split_once('\n').map_or("", |(_, m)| m)))
-        .max())
+        .map(|r| r.split_once('\n').map_or("", |(_, m)| m).to_string())
+        .collect())
+}
+
+/// `<upstream>-<version>`, with every character of the upstream's name but
+/// ASCII letters, digits and `-` written `-`.
+pub fn label(upstream: &str, version: &Version) -> String {
+    let name: String = upstream
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    format!("{name}-{version}")
 }
 
 /// The release settings of a configuration, and the upstream they name.

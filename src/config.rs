@@ -49,6 +49,7 @@ struct RawUpstream {
     /// Read as a signed number so that zero and negative values get a
     /// message of their own.
     max_conflicts: Option<i64>,
+    changeset: Option<Vec<String>>,
     /// Settings of earlier releases, read only to name what replaces them.
     remote: Option<toml::Value>,
     mirror: Option<toml::Value>,
@@ -289,6 +290,10 @@ pub struct Upstream {
     /// predicted to conflict in, when an update names no revision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_conflicts: Option<u32>,
+    /// Follow mode with `tags`: the packages the changeset of an update of
+    /// this upstream names; empty writes none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changeset: Vec<String>,
 }
 
 impl Upstream {
@@ -463,6 +468,7 @@ pub fn parse(text: &str) -> Result<Config> {
         for (key, set) in [
             ("prereleases", up.prereleases.is_some()),
             ("max_conflicts", up.max_conflicts.is_some()),
+            ("changeset", up.changeset.is_some()),
         ] {
             if set && up.tags.is_none() {
                 problems.push(format!(
@@ -483,6 +489,9 @@ pub fn parse(text: &str) -> Result<Config> {
                 }
             },
         };
+        if let Some(packages) = &up.changeset {
+            check_packages(&label, packages, &mut problems);
+        }
         upstreams.push(Upstream {
             name: up.name,
             url,
@@ -492,6 +501,7 @@ pub fn parse(text: &str) -> Result<Config> {
             tags: up.tags,
             prereleases: up.prereleases.unwrap_or(false),
             max_conflicts,
+            changeset: up.changeset.unwrap_or_default(),
         });
     }
 
@@ -1052,6 +1062,30 @@ pub fn normalise_path(path: &str) -> std::result::Result<String, &'static str> {
     Ok(trimmed.to_string())
 }
 
+/// The packages of an upstream's `changeset`: at least one, each named
+/// once, written into the changeset's front matter as a quoted string.
+fn check_packages(label: &str, packages: &[String], problems: &mut Vec<String>) {
+    if packages.is_empty() {
+        problems.push(format!(
+            "{label} changeset: the list is empty; name the packages the changeset of an update bumps, or remove \
+             `changeset`"
+        ));
+    }
+    for (i, p) in packages.iter().enumerate() {
+        if p.is_empty()
+            || p.chars()
+                .any(|c| c.is_whitespace() || c.is_control() || c == '"' || c == '\\')
+        {
+            problems.push(format!(
+                "{label} changeset: {p:?} is not a package name: it is empty or holds whitespace, a control \
+                 character, '\"' or '\\'"
+            ));
+        } else if packages[..i].contains(p) {
+            problems.push(format!("{label} changeset: '{p}' is named twice"));
+        }
+    }
+}
+
 fn check_name(label: &str, name: &str, problems: &mut Vec<String>) {
     if name.is_empty() {
         problems.push(format!("{label}: the name is empty"));
@@ -1334,6 +1368,42 @@ via = "merge-request"
                 "{e}"
             );
         }
+    }
+
+    #[test]
+    fn a_changeset_names_packages_of_an_upstream_taken_at_its_tags() {
+        let with = |extra: &str| {
+            format!(
+                "integration = \"main\"\n{}",
+                UP_A.replace("branch", &format!("{extra}\nbranch"))
+            )
+        };
+        let cfg = parse(&with(
+            "tags = \"v*\"\nchangeset = [\"@acme/node\", \"@acme/browser\"]",
+        ))
+        .unwrap();
+        assert_eq!(cfg.upstreams[0].changeset, ["@acme/node", "@acme/browser"]);
+        let cfg = parse(&with("tags = \"v*\"")).unwrap();
+        assert!(cfg.upstreams[0].changeset.is_empty());
+        let e = err(&with("changeset = [\"@acme/node\"]"));
+        assert!(
+            e.contains(
+                "upstream 'a': `changeset` applies to the tags a follow upstream is taken at"
+            ),
+            "{e}"
+        );
+        let e = err(&with("tags = \"v*\"\nchangeset = []"));
+        assert!(
+            e.contains("upstream 'a' changeset: the list is empty"),
+            "{e}"
+        );
+        let e = err(&with(
+            "tags = \"v*\"\nchangeset = [\"a b\", \"x\\\"\", \"\", \"p\", \"p\"]",
+        ));
+        assert!(e.contains("\"a b\" is not a package name"), "{e}");
+        assert!(e.contains("\"x\\\"\" is not a package name"), "{e}");
+        assert!(e.contains("\"\" is not a package name"), "{e}");
+        assert!(e.contains("'p' is named twice"), "{e}");
     }
 
     #[test]

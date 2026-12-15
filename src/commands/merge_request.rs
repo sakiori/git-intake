@@ -291,7 +291,7 @@ pub fn publish(
     let names: Vec<String> = state.upstreams.iter().map(|q| q.name.clone()).collect();
     let title = description::title(&names);
     let content = Content {
-        upstreams: upstream_lines(&repo.git, state)?,
+        upstreams: upstream_lines(&repo.git, state, head)?,
         term,
         integration: integration.clone(),
         check_changes: changes,
@@ -617,9 +617,20 @@ fn follow_targets(state: &UpdateState) -> Targets {
 }
 
 /// One line per upstream for the description: a follow upstream's merged
-/// range with its target's tag, a port upstream's taken commits and
-/// decisions.
-fn upstream_lines(git: &Git, state: &UpdateState) -> Result<Vec<String>> {
+/// range with its target's tag and, when it has `changeset`, the changeset
+/// the update head `head` carries or why the update writes none; a port
+/// upstream's taken commits and decisions.
+fn upstream_lines(git: &Git, state: &UpdateState, head: &str) -> Result<Vec<String>> {
+    let changesets = crate::changeset::planned(git, state)?;
+    let carried = match changesets.is_empty() {
+        true => None,
+        false => Some(crate::update_line::describe(
+            git,
+            &state.config,
+            head,
+            &state.base,
+        )?),
+    };
     let mut lines = Vec::new();
     for q in &state.upstreams {
         let source = state
@@ -654,8 +665,22 @@ fn upstream_lines(git: &Git, state: &UpdateState) -> Result<Vec<String>> {
                         )
                     })
                     .unwrap_or_default();
+                let on_head = carried
+                    .as_ref()
+                    .is_some_and(|h| h.changeset(&q.name).is_some());
+                let changeset = match changesets.iter().find(|(n, _)| *n == q.name) {
+                    Some((_, Ok(c))) if on_head => format!("; {}", c.describe()),
+                    Some((_, Ok(c))) => format!(
+                        "; no changeset of this update: the branch has no commit of one, as a branch made \
+                         before `changeset` was set; write `{}` by hand if the branch lacks it and its packages \
+                         need it",
+                        c.path
+                    ),
+                    Some((_, Err(why))) => format!("; no changeset: {why}"),
+                    None => String::new(),
+                };
                 lines.push(format!(
-                    "`{}` from {source}: {range} ({} commit{}{tag}){rewrite}",
+                    "`{}` from {source}: {range} ({} commit{}{tag}){rewrite}{changeset}",
                     q.name,
                     f.commits,
                     plural(f.commits)
@@ -1314,6 +1339,7 @@ pub fn require_publishable(state: &UpdateState) -> Result<String> {
             open.join(", ")
         );
     }
+    crate::changeset::require_written(state)?;
     let wt = Git::worktree(&state.worktree);
     if wt.merge_in_progress()? || !wt.tracked_changes()?.is_empty() {
         bail!(

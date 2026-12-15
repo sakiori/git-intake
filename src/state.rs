@@ -580,6 +580,11 @@ pub struct UpdateState {
     /// in progress.
     #[serde(default)]
     pub catch_ups: Vec<CatchUp>,
+    /// Set when an upstream with `changeset` is merged and cleared once the
+    /// update's changesets are committed; until then the update is not
+    /// merged, so that the command it advises writes them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub changesets_due: bool,
     /// Set once `finish` completed.
     pub finished: bool,
     /// The main worktree as `start` found it. Git cannot locate a main
@@ -610,6 +615,7 @@ impl UpdateState {
             carried_from: None,
             published_head: None,
             catch_ups: Vec::new(),
+            changesets_due: false,
             finished: false,
             main_worktree: None,
         }
@@ -644,8 +650,10 @@ impl UpdateState {
             .collect()
     }
 
+    /// Whether every upstream is merged or carried out and the update's
+    /// changesets are committed.
     pub fn all_merged(&self) -> bool {
-        self.unmerged().is_empty()
+        self.unmerged().is_empty() && !self.changesets_due
     }
 }
 

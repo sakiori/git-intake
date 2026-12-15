@@ -8,6 +8,7 @@ use std::fs;
 use anyhow::{Context, Result, bail};
 
 use crate::Exit;
+use crate::changeset;
 use crate::cli::UpstreamTarget;
 use crate::commands::merge_request;
 use crate::commands::{catch_up, port_plan};
@@ -687,7 +688,7 @@ pub enum OnConflict {
 }
 
 /// Takes in every pending upstream in order, stopping at the first conflict
-/// or at a plan to edit.
+/// or at a plan to edit, and then commits the update's changesets.
 pub fn advance(repo: &Repo, state: &mut UpdateState, on_conflict: OnConflict) -> Result<Advanced> {
     for i in 0..state.upstreams.len() {
         let stopped = match (state.upstreams[i].step, &state.upstreams[i].work) {
@@ -707,6 +708,11 @@ pub fn advance(repo: &Repo, state: &mut UpdateState, on_conflict: OnConflict) ->
         if let Some(exit) = stopped {
             return Ok(Advanced::Stopped(exit));
         }
+    }
+    if state.changesets_due {
+        changeset::write(repo, state)?;
+        state.changesets_due = false;
+        repo.save_state(state)?;
     }
     Ok(Advanced::Merged)
 }
@@ -912,6 +918,11 @@ fn mark_merged(repo: &Repo, state: &mut UpdateState, i: usize, commit: String) -
     f.merge_commit = Some(commit);
     state.upstreams[i].step = UpstreamStep::Merged;
     state.verification = None;
+    let name = &state.upstreams[i].name;
+    state.changesets_due |= state
+        .config
+        .upstream(name)
+        .is_some_and(|u| !u.changeset.is_empty());
     repo.save_state(state)
 }
 

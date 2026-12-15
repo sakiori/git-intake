@@ -19,9 +19,10 @@ impl Bump {
     /// minor, `fix`, `perf` and `revert` patch, other types none, and a
     /// subject that is not a Conventional Commit patch.
     pub fn of_message(message: &str) -> Option<Self> {
-        let Some(commit) = parse(message) else {
-            return Some(Self::Patch);
-        };
+        parse(message).map_or(Some(Self::Patch), |c| Self::of_commit(&c))
+    }
+
+    fn of_commit(commit: &Commit) -> Option<Self> {
         if commit.breaking() {
             return Some(Self::Major);
         }
@@ -32,6 +33,23 @@ impl Bump {
             Some(Self::Patch)
         } else {
             None
+        }
+    }
+
+    /// The change of a move from the upstream release `previous` to
+    /// `next`, measured on their `x.y.z` with prerelease parts set aside:
+    /// major outside the caret range of `previous`, minor when it raises
+    /// the minor version, and patch otherwise, a move within one `x.y.z`
+    /// included.
+    pub fn between(previous: &Version, next: &Version) -> Self {
+        let release = |v: &Version| Version::new(v.major, v.minor, v.patch);
+        let (previous, next) = (release(previous), release(next));
+        if !compatible(&previous, &next) {
+            Self::Major
+        } else if next.minor > previous.minor {
+            Self::Minor
+        } else {
+            Self::Patch
         }
     }
 
@@ -80,6 +98,20 @@ pub fn breaking(message: &str) -> Option<Option<String>> {
             .find(|f| f.breaking())
             .map(|f| f.value().trim().to_string()),
     )
+}
+
+/// What a Conventional Commit message brings to a changelog: its change
+/// and its subject without the type, `scope: description`. A message that
+/// is not a Conventional Commit, or whose type asks for no release, brings
+/// nothing.
+pub fn changelog_entry(message: &str) -> Option<(Bump, String)> {
+    let commit = parse(message)?;
+    let bump = Bump::of_commit(&commit)?;
+    let entry = match commit.scope() {
+        Some(scope) => format!("{scope}: {}", commit.description()),
+        None => commit.description().to_string(),
+    };
+    Some((bump, entry))
 }
 
 /// The message as a Conventional Commit, or else its subject alone, so that
@@ -141,6 +173,48 @@ mod tests {
         assert!(!compatible(&v("0.11.0"), &v("0.12.0")));
         assert!(compatible(&v("0.0.3"), &v("0.0.3")));
         assert!(!compatible(&v("0.0.3"), &v("0.0.4")));
+    }
+
+    #[test]
+    fn a_move_between_upstream_releases_is_measured_by_the_caret_rule() {
+        let v = |s: &str| Version::parse(s).unwrap();
+        assert_eq!(Bump::between(&v("1.7.2"), &v("1.8.0")), Bump::Minor);
+        assert_eq!(Bump::between(&v("1.7.2"), &v("1.7.3")), Bump::Patch);
+        assert_eq!(Bump::between(&v("1.7.2"), &v("2.0.0")), Bump::Major);
+        assert_eq!(Bump::between(&v("0.11.0"), &v("0.11.4")), Bump::Patch);
+        assert_eq!(Bump::between(&v("0.11.0"), &v("0.12.0")), Bump::Major);
+        assert_eq!(Bump::between(&v("1.8.0"), &v("1.7.0")), Bump::Major);
+    }
+
+    #[test]
+    fn a_move_between_prereleases_is_measured_on_their_release_versions() {
+        let v = |s: &str| Version::parse(s).unwrap();
+        let between = |a: &str, b: &str| Bump::between(&v(a), &v(b));
+        assert_eq!(between("1.2.3", "1.2.4-rc.1"), Bump::Patch);
+        assert_eq!(between("1.2.0-nightly.5", "1.2.1-nightly.1"), Bump::Patch);
+        assert_eq!(between("1.2.3", "1.3.0-rc.1"), Bump::Minor);
+        assert_eq!(between("1.2.3-nightly.1", "1.2.3-nightly.2"), Bump::Patch);
+        assert_eq!(between("1.2.3-rc.2", "1.2.3"), Bump::Patch);
+        assert_eq!(between("1.9.0-rc.1", "2.0.0-rc.1"), Bump::Major);
+        assert_eq!(between("0.11.0-rc.1", "0.12.0"), Bump::Major);
+    }
+
+    #[test]
+    fn changelog_entries_are_conventional_commits_that_ask_for_a_release() {
+        assert_eq!(
+            changelog_entry("feat(net): a relay"),
+            Some((Bump::Minor, "net: a relay".to_string()))
+        );
+        assert_eq!(
+            changelog_entry("fix: a crash\n\nBREAKING CHANGE: b"),
+            Some((Bump::Major, "a crash".to_string()))
+        );
+        assert_eq!(
+            changelog_entry("perf: faster"),
+            Some((Bump::Patch, "faster".to_string()))
+        );
+        assert_eq!(changelog_entry("docs: a"), None);
+        assert_eq!(changelog_entry("Add the widget"), None);
     }
 
     #[test]

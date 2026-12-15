@@ -44,6 +44,7 @@ pub fn run(repo: &Repo, only: &[String], skip: &[String]) -> Result<Exit> {
             bullet(&open)
         );
     }
+    crate::changeset::require_written(&state)?;
     if let Some(c) = state.catching_up() {
         bail!(
             "the catch-up merge with '{}' at {} is not concluded; run `git intake continue` before verifying",
