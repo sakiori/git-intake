@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.2](https://gitlab.com/sakiori-oss/git-intake/compare/v0.7.1...v0.7.2) - 2026-12-15
+
+### Added
+
+- an update writes a changeset for the upstream release it takes
+
 ## [0.7.1](https://gitlab.com/sakiori-oss/git-intake/compare/v0.7.0...v0.7.1) - 2026-11-28
 
 ### Added
