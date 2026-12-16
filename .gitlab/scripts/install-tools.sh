@@ -12,7 +12,7 @@
 #
 # usage: .gitlab/scripts/install-tools.sh <dir> <tool>...
 #   tools: zig, cargo-zigbuild, cargo-about, cargo-deny, release-plz, cosign,
-#   jq, shellcheck (x86_64 Linux); rustup, cargo-about (arm64 macOS)
+#   jq, shellcheck, kache (x86_64 Linux); rustup, cargo-about (arm64 macOS)
 set -eu
 
 dir=${1:?usage: install-tools.sh <dir> <tool>...}
@@ -121,6 +121,17 @@ for tool in "$@"; do
       unpack "https://github.com/koalaman/shellcheck/releases/download/v$version/shellcheck-v$version.linux.x86_64.tar.xz" \
         8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198 \
         "shellcheck-v$version/shellcheck"
+      ;;
+    kache)
+      [ "$host" = Linux-x86_64 ] || unpinned
+      # The compile cache of the Linux jobs that compile: kache runs as
+      # rustc's wrapper and starts kache-engine, of the same release, from
+      # the same directory.
+      version=2.5.1
+      fetch "https://github.com/kunobi-ninja/kache/releases/download/v$version/kache-x86_64-unknown-linux-musl.tar.gz" \
+        af8c4f205bde66cf650efd35d9d912f9d631e3a19cbe410850600186cb9d00f1 "$dir/download"
+      tar -xf "$dir/download" -C "$dir/bin" kache kache-engine
+      rm "$dir/download"
       ;;
     rustup)
       # The macOS builds install their Rust toolchain with rustup-init into

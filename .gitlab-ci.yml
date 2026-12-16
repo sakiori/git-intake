@@ -21,7 +21,9 @@
 #
 # RELEASING.md describes the project settings this relies on and the recovery
 # of a release that stopped. The images are pinned by digest, the tools by
-# version and checksum in .gitlab/scripts/install-tools.sh. Every job but the
+# version and checksum in .gitlab/scripts/install-tools.sh. The jobs that
+# compile a change run rustc through kache, the compile cache of the group's
+# Linux runners (.kache); the release's builds use none. Every job but the
 # macOS builds runs on one of the group's x86_64 Linux runners: a pipeline
 # that GitLab runs for a protected ref, a release tag's or the default
 # branch's, on the one tagged linux, which takes protected refs only, the
@@ -86,6 +88,7 @@ variables:
   MACOS_IMAGE: ghcr.io/cirruslabs/macos-tahoe-base@sha256:4aaa751fa7538902d73c767f27a066fc87e83f183069da4e4b5022863abd4c77
   CARGO_HOME: $CI_PROJECT_DIR/.cargo
   CARGO_TERM_COLOR: always
+  # kache passes an incremental compile through without caching it.
   CARGO_INCREMENTAL: "0"
   TOOLS: $CI_PROJECT_DIR/.tools
 
@@ -94,6 +97,32 @@ default:
   tags:
     - $LINUX_RUNNER
   interruptible: true
+
+# kache runs every rustc of a job that extends this. The runner gives each
+# job kache's configuration and credentials (KACHE_CONFIG and
+# AWS_SHARED_CREDENTIALS_FILE): merge request pipelines of the group's
+# projects read and write one cache between them, and read a second that only
+# pipelines of protected refs write, which in this project are those started
+# by hand. The local store lies outside the working copy, so that no runner
+# cache keeps it. At the end, passed or failed, the job prints kache's hit
+# rate and stops its daemon, which sends what is still queued, for a minute
+# at most; the after_script shell has the job's variables, not the script's
+# exports. A job that gives itself a before_script or after_script replaces
+# these: it takes them in with !reference.
+.kache:
+  variables:
+    RUSTC_WRAPPER: kache
+    KACHE_CACHE_DIR: /tmp/kache
+  before_script:
+    - .gitlab/scripts/install-tools.sh "$TOOLS" kache
+    - export PATH="$TOOLS/bin:$PATH"
+  after_script:
+    - |
+      if [ -x "$TOOLS/bin/kache" ]; then
+        export PATH="$TOOLS/bin:$PATH"
+        kache stats || true
+        timeout 60 kache daemon stop || true
+      fi
 
 # The jobs that check a change: in merge request pipelines and pipelines
 # started by hand.
@@ -113,7 +142,6 @@ default:
     paths:
       - .cargo/registry/index
       - .cargo/registry/cache
-      - target/
 
 fmt:
   extends: .check
@@ -123,20 +151,20 @@ fmt:
     - cargo fmt --all --check
 
 clippy:
-  extends: .check
+  extends: [.check, .kache]
   script:
     - rustup component add clippy
     - cargo clippy --workspace --all-targets --locked -- -D warnings
 
 test:
-  extends: .check
+  extends: [.check, .kache]
   script:
     - git --version
     - cargo test --workspace --locked
 
 # The tests against the oldest git the README supports, built from source.
 test-git:
-  extends: .check
+  extends: [.check, .kache]
   variables:
     GIT_VERSION: 2.43.0
     GIT_SHA256: 5446603e73d911781d259e565750dcd277a42836c8e392cac91cf137aa9b76ec
@@ -151,7 +179,6 @@ test-git:
       paths:
         - .cargo/registry/index
         - .cargo/registry/cache
-        - target/
       policy: pull
   script:
     - |
@@ -172,7 +199,7 @@ test-git:
 # Builds the workspace with the toolchain that rust-version in Cargo.toml
 # names, the minimum supported Rust version.
 msrv:
-  extends: .check
+  extends: [.check, .kache]
   script:
     - version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
     - rustup toolchain install "$version" --profile minimal
@@ -197,7 +224,7 @@ deny:
 
 # Packages the crate as cargo publish does and builds the packaged crate.
 package:
-  extends: .check
+  extends: [.check, .kache]
   script:
     - cargo package --locked
 
@@ -246,10 +273,11 @@ shellcheck:
       - dist/
     expire_in: 30 days
 
-# The cache speeds up the builds that check a change; a merge request
-# pipeline compares the changes with the merge request's target branch.
+# kache and the cache of Cargo's downloads speed up the builds that check a
+# change; a merge request pipeline compares the changes with the merge
+# request's target branch.
 check-build-linux:
-  extends: .build-linux
+  extends: [.build-linux, .kache]
   needs: []
   rules:
     - if: $CI_COMMIT_TAG
@@ -275,10 +303,10 @@ check-build-linux:
     paths:
       - .cargo/registry/index
       - .cargo/registry/cache
-      - target/
 
 # A release binary depends on nothing but the tag's commit and the pinned
-# image and tools, so the release build restores no cache.
+# image and tools, so the release build restores no cache and compiles
+# without kache.
 release-build-linux:
   extends: .build-linux
   needs:
