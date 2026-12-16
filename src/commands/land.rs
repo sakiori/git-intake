@@ -131,6 +131,10 @@ impl Signals {
 }
 
 /// Whether the process was started with `signal` ignored.
+#[expect(
+    unsafe_code,
+    reason = "libc's sigaction is the only way to read a signal's disposition"
+)]
 fn ignored(signal: i32) -> bool {
     // SAFETY: `sigaction` with a null new action only reads the current one
     // into the zeroed struct it is given.
@@ -670,16 +674,16 @@ impl Lander<'_> {
         }
     }
 
-    fn account(&self) -> &Account {
+    fn account(&self) -> Result<&Account> {
         self.account
             .as_ref()
-            .expect("a pause needs the queue's account")
+            .context("a pause of the merge queue needs the queue's account, and this run has none")
     }
 
     /// The queue's merge requests other than the update's, in the order of
     /// their latest assignment to the account, those without one last.
     fn queue(&self, leave_out: &[u64]) -> Result<Vec<Queued>> {
-        let account = self.account();
+        let account = self.account()?;
         let mut queued = Vec::new();
         for number in self.forge.assigned(&self.config.integration, account)? {
             if number != self.number && !leave_out.contains(&number) {
@@ -706,12 +710,12 @@ impl Lander<'_> {
         let queued = self.queue(&[])?;
         let (landing, held): (Vec<Queued>, Vec<Queued>) = queued.into_iter().partition(landing);
         let pause = Pause {
-            account: self.account().clone(),
+            account: self.account()?.clone(),
             merge_request: Started {
                 number: mr.number,
                 url: mr.url.clone(),
             },
-            held: held.iter().map(|q| self.held(q)).collect(),
+            held: held.iter().map(|q| self.held(q)).collect::<Result<_>>()?,
             in_flight: landing.iter().map(|q| q.number).collect(),
         };
         let recorded = match self.store().create(&pause)? {
@@ -793,7 +797,10 @@ impl Lander<'_> {
     /// Swaps the record this run holds for `next`, or stops the run when it
     /// no longer holds it.
     fn rewrite(&mut self, next: &Pause) -> Result<()> {
-        let current = self.pause.clone().expect("a pause on");
+        let current = self
+            .pause
+            .clone()
+            .context("this run holds no pause of the merge queue")?;
         match self.store().update(&current, next)? {
             Swap::Done(recorded) => {
                 self.pause = Some(recorded);
@@ -811,7 +818,10 @@ impl Lander<'_> {
     /// after the ones it holds.
     fn hold_newcomers(&mut self) -> Result<()> {
         let kind = self.forge.kind();
-        let current = self.pause.clone().expect("a pause on");
+        let current = self
+            .pause
+            .clone()
+            .context("this run holds no pause of the merge queue")?;
         match self.store().listed()? {
             None => {
                 self.pause = None;
@@ -836,7 +846,7 @@ impl Lander<'_> {
         let mut joined = Vec::new();
         for q in &newcomers {
             if !next.held.iter().any(|h| h.number == q.number) {
-                next.held.push(self.held(q));
+                next.held.push(self.held(q)?);
                 joined.push(q.number);
             }
         }
@@ -857,9 +867,9 @@ impl Lander<'_> {
         self.take_assignments(&newcomers)
     }
 
-    fn held(&self, q: &Queued) -> Held {
-        let account = self.account().id;
-        Held {
+    fn held(&self, q: &Queued) -> Result<Held> {
+        let account = self.account()?.id;
+        Ok(Held {
             number: q.number,
             others: q
                 .assignees
@@ -867,12 +877,12 @@ impl Lander<'_> {
                 .copied()
                 .filter(|a| *a != account)
                 .collect(),
-        }
+        })
     }
 
     fn take_assignments(&self, queued: &[Queued]) -> Result<()> {
         for q in queued {
-            match self.forge.assign(q.number, &self.held(q).others) {
+            match self.forge.assign(q.number, &self.held(q)?.others) {
                 Err(err) if !not_found(&err) => return Err(err),
                 _ => {}
             }
@@ -893,7 +903,7 @@ impl Lander<'_> {
             return Ok(false);
         }
         let kind = self.forge.kind();
-        let account = self.account().clone();
+        let account = self.account()?.clone();
         let mut open = Vec::new();
         let mut settled = false;
         for &number in &current.pause.in_flight {
@@ -917,7 +927,11 @@ impl Lander<'_> {
             open.into_iter().partition(|q| done_waiting || !landing(q));
         let mut next = current.pause.clone();
         next.in_flight = still.iter().map(|q| q.number).collect();
-        next.held.extend(hold.iter().map(|q| self.held(q)));
+        next.held.extend(
+            hold.iter()
+                .map(|q| self.held(q))
+                .collect::<Result<Vec<_>>>()?,
+        );
         if next != current.pause {
             self.rewrite(&next)?;
         }

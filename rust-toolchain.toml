@@ -1,0 +1,6 @@
+# The Rust release that builds, checks and releases the workspace, here and
+# in CI: RUST_IMAGE and RUST_VERSION in .gitlab-ci.yml name the same one. The
+# msrv job builds with rust-version of Cargo.toml instead.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]

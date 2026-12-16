@@ -1,8 +1,9 @@
 # The pipeline of git-intake on GitLab.com.
 #
 # - A merge request pipeline checks the change: formatting, Clippy, the tests
-#   with the image's git and with the oldest supported git, the minimum
-#   supported Rust version, cargo-deny, the crate's package, shellcheck, and,
+#   (cargo-nextest) with the image's git and with the oldest supported git,
+#   the minimum supported Rust version, cargo-deny, unused dependencies
+#   (cargo-shear), the crate's package, shellcheck, and,
 #   when the change can affect the build, the release archive of every Linux
 #   target, packed and checked as a release does.
 # - A push to the default branch runs release-plz (release-plz.toml): it tags
@@ -76,12 +77,13 @@ stages:
   - release
 
 variables:
-  # Rust 1.99.1 on Debian 13, whose git is the newest the tests run with.
-  RUST_IMAGE: rust:1.99.1-trixie@sha256:09027f873d45b8ecd1dc86f1fa13b7a62b875c961f017a0e331267b350430137
-  # The Rust release of RUST_IMAGE, which the macOS builds install; the two
-  # must name the same release, so that every target is built with the same
-  # toolchain, and the Linux builds fail when they do not.
-  RUST_VERSION: "1.99.1"
+  # Rust 1.100.1 on Debian 13, whose git is the newest the tests run with.
+  RUST_IMAGE: rust:1.100.1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2
+  # The Rust release of RUST_IMAGE and of rust-toolchain.toml, which the
+  # macOS builds install; the three must name the same release, so that every
+  # job and target uses the same toolchain, and the Linux builds fail when
+  # rust-toolchain.toml names another.
+  RUST_VERSION: "1.100.1"
   # The macOS virtual machine image of the macOS builds, Cirrus Labs' base
   # image of macOS 26, with the Xcode Command Line Tools, gitlab-runner and
   # Rosetta.
@@ -147,20 +149,20 @@ fmt:
   extends: .check
   cache: []
   script:
-    - rustup component add rustfmt
     - cargo fmt --all --check
 
 clippy:
   extends: [.check, .kache]
   script:
-    - rustup component add clippy
     - cargo clippy --workspace --all-targets --locked -- -D warnings
 
 test:
   extends: [.check, .kache]
   script:
+    - .gitlab/scripts/install-tools.sh "$TOOLS" cargo-nextest
+    - export PATH="$TOOLS/bin:$PATH"
     - git --version
-    - cargo test --workspace --locked
+    - cargo nextest run --workspace --locked --no-fail-fast
 
 # The tests against the oldest git the README supports, built from source.
 test-git:
@@ -194,7 +196,9 @@ test-git:
       fi
       export PATH="$prefix/bin:$PATH"
       git --version | grep -Fqx "git version $GIT_VERSION"
-    - cargo test --workspace --locked
+    - .gitlab/scripts/install-tools.sh "$TOOLS" cargo-nextest
+    - export PATH="$TOOLS/bin:$PATH"
+    - cargo nextest run --workspace --locked --no-fail-fast
 
 # Builds the workspace with the toolchain that rust-version in Cargo.toml
 # names, the minimum supported Rust version.
@@ -221,6 +225,13 @@ deny:
     # current entry of every locked crate without changing Cargo.lock.
     - cargo update --dry-run
     - '"$TOOLS/bin/cargo-deny" --locked check'
+
+# Dependencies that no crate of the workspace uses.
+shear:
+  extends: .check
+  script:
+    - .gitlab/scripts/install-tools.sh "$TOOLS" cargo-shear
+    - '"$TOOLS/bin/cargo-shear" --locked'
 
 # Packages the crate as cargo publish does and builds the packaged crate.
 package:
@@ -288,6 +299,7 @@ check-build-linux:
         paths:
           - Cargo.toml
           - Cargo.lock
+          - rust-toolchain.toml
           - about.toml
           - about.hbs
           - LICENSE

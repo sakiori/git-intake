@@ -55,6 +55,10 @@ const TOOL_CLEARED: &[&str] = &[
 /// a terminal starts it. The tool keeps a signal it was started ignoring
 /// ignored, and the runner may start the tests so, as a non-interactive
 /// shell starts a background job with SIGINT ignored.
+#[expect(
+    unsafe_code,
+    reason = "pre_exec, which resets the signals in the child, is unsafe"
+)]
 pub fn default_signals(cmd: &mut Command) {
     use std::os::unix::process::CommandExt;
     // SAFETY: between fork and exec the closure only calls `signal`, which is

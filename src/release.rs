@@ -90,12 +90,20 @@ impl ReleaseTag {
         (version.pre.is_empty() && version.build.is_empty()).then(|| Self::semver(version))
     }
 
-    /// The dated tag of `base` with `label`, `day` and `number`.
-    pub fn dated(base: &Version, label: &str, day: u32, number: u32) -> Self {
+    /// The dated tag of `base` with `label`, `day` and `number`, or why the
+    /// three form no prerelease.
+    pub fn dated(
+        base: &Version,
+        label: &str,
+        day: u32,
+        number: u32,
+    ) -> std::result::Result<Self, String> {
         let mut version = base.clone();
-        version.pre = Prerelease::new(&format!("{label}.{day}.{number}"))
-            .expect("a release label and two numbers form a prerelease");
-        Self {
+        let pre = format!("{label}.{day}.{number}");
+        version.pre = Prerelease::new(&pre).map_err(|e| {
+            format!("the release label '{label}' gives no valid prerelease '{pre}': {e}")
+        })?;
+        Ok(Self {
             name: format!("v{version}"),
             version,
             dated: Some(Dated {
@@ -104,7 +112,7 @@ impl ReleaseTag {
                 day,
                 number,
             }),
-        }
+        })
     }
 
     /// The tag `v<x.y.z>` of `version`.
@@ -244,7 +252,7 @@ pub fn next(
              the next release can be cut on the next day (UTC)"
         ));
     }
-    let candidate = ReleaseTag::dated(base, label, day, highest.map_or(1, |n| n + 1));
+    let candidate = ReleaseTag::dated(base, label, day, highest.map_or(1, |n| n + 1))?;
     match not_after(&candidate, releases) {
         Some(release) => Err(format!(
             "the next release would be {}, which breaks the order of releases: {}",
@@ -821,7 +829,7 @@ mod tests {
             assert!(ReleaseTag::parse_dated(bad, &l).is_none(), "{bad}");
         }
         assert_eq!(
-            ReleaseTag::dated(&Version::new(0, 11, 1), "custom", 20261101, 2),
+            ReleaseTag::dated(&Version::new(0, 11, 1), "custom", 20261101, 2).unwrap(),
             t
         );
     }

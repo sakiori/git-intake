@@ -2,21 +2,24 @@
 
 ## Building and testing
 
-The workspace builds with Rust 1.88 or later (`rust-version` in `Cargo.toml`). The tests run the installed `git`, which must be 2.43 or later, and a POSIX `sh`.
+The workspace builds with Rust 1.88 or later (`rust-version` in `Cargo.toml`); `rust-toolchain.toml` pins the release that the checks and the release builds use, which rustup installs with its components on first use; a release target is added with `rustup target add`. The tests run the installed `git`, which must be 2.43 or later, and a POSIX `sh`.
 
 ```sh
 cargo build --locked
-cargo test --workspace --locked
+cargo nextest run --workspace --locked
 cargo run --locked -p xtask -- man <dir>   # writes the manual pages into <dir>
 ```
 
-Every change must pass the three checks that CI runs:
+Every change must pass the checks that CI runs; the tests run with [cargo-nextest](https://nexte.st/), and unused dependencies are found by [cargo-shear](https://github.com/Boshen/cargo-shear):
 
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
+cargo nextest run --workspace --locked
+cargo shear --locked
 ```
+
+The lints are set once, in `[workspace.lints]` of `Cargo.toml`, and every crate inherits them: no `unsafe` code, and no `unwrap` or `expect` outside tests (`clippy.toml`). The few calls into the C library that need `unsafe` allow it on the one function, with the reason.
 
 Merge request pipelines run on Linux, on the group's unprotected Linux runner, tagged `linux-check`, and the merge queue's, which `sakiori-merge` starts for a head it rebased, on the unprotected one tagged `linux-queue`, so a merge request from a fork outside the group finds no runner, and a member of this project with at least the Developer role, having read the change, runs its pipeline here. They also build the workspace with the minimum supported Rust version, run the tests against the oldest supported git, run `cargo deny check` (configured in `deny.toml`) for advisories, licenses, bans and sources, package the crate, run shellcheck on `.gitlab/scripts/`, and, when a change can affect the build, build the release archive of both Linux targets with `.gitlab/scripts/build-archive.sh` (`check-build-linux`). That script builds a Linux target with [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild) and zig on the `PATH`, and a macOS target with plain `cargo` on a Mac with the Xcode Command Line Tools (`xcode-select --install`); one Mac builds both macOS targets. Every target needs [cargo-about](https://github.com/EmbarkStudios/cargo-about) 0.9.2 for the third-party notices (`cargo install --locked --features cli cargo-about@0.9.2`) and the toolchain's `rust-src` component; the script packs the archive itself, with `cargo run -p xtask -- pack`. `.gitlab/scripts/install-tools.sh` installs the pinned tools on x86_64 Linux, and rustup-init and cargo-about on Apple silicon macOS (`cargo run --locked -p xtask -- notices <dir> <target>` writes the notices alone). A dependency whose license `about.toml` does not accept, or whose license files changed under a clarification there, fails that build. The copyright lines in a dependency's sources that its license text lacks are added to the notices automatically, under *Additional copyright notices*. The macOS targets are built only for a release, on the project's macOS runner, never in a merge request pipeline, so a change that can affect the macOS build or behave differently on macOS needs a build and a run there by hand: `.gitlab/scripts/build-archive.sh aarch64-apple-darwin` on an Apple silicon Mac builds the archive, checks it and runs the binary it holds.
 

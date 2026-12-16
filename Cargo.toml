@@ -21,6 +21,9 @@ pkg-url = "{ repo }/-/releases/v{ version }/downloads/binaries/{ name }-v{ versi
 bin-dir = "{ bin }{ binary-ext }"
 pkg-fmt = "tgz"
 
+[lints]
+workspace = true
+
 # `xtask` holds development tasks, such as generating the manual page, so that
 # their dependencies stay out of the shipped binary.
 [workspace]
@@ -33,6 +36,16 @@ edition = "2024"
 rust-version = "1.88"
 license = "MIT"
 repository = "https://gitlab.com/sakiori-oss/git-intake"
+
+# Every crate of the workspace inherits these with `[lints] workspace = true`.
+# clippy.toml allows unwrap and expect in tests.
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+await_holding_lock = "deny"
 
 [dependencies]
 anyhow = "1.0.104"
