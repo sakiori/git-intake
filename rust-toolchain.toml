@@ -1,6 +1,10 @@
 # The Rust release that builds, checks and releases the workspace, here and
-# in CI: RUST_IMAGE and RUST_VERSION in .gitlab-ci.yml name the same one. The
-# msrv job builds with rust-version of Cargo.toml instead.
+# in CI: the release in the list of the shared CI flow at the version
+# .gitlab-ci.yml pins. A CI job finds that release in the flow's image, or
+# installs it from the list on macOS, and rustup downloads no other for it,
+# so a version of the flow with another Rust changes this line in the same
+# merge request. One job differs: msrv installs the release that
+# rust-version of Cargo.toml names and builds with it.
 [toolchain]
 channel = "1.100.1"
 components = ["clippy", "rustfmt"]
