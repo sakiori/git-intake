@@ -46,7 +46,7 @@
 # job runs only in this project: forks release nothing.
 
 include:
-  - component: gitlab.com/sakiori-oss/ci/pipeline@0.2.0
+  - component: gitlab.com/sakiori-oss/ci/pipeline@0.5.1
     inputs:
       skip:
         # Merge request pipelines, release tags, the default branch's pushes
@@ -58,12 +58,12 @@ include:
           when: never
         - if: $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE =~ /^(push|schedule)$/
           when: never
-  - component: gitlab.com/sakiori-oss/ci/rust@0.2.0
-  - component: gitlab.com/sakiori-oss/ci/rust-checks@0.2.0
+  - component: gitlab.com/sakiori-oss/ci/rust@0.5.1
+  - component: gitlab.com/sakiori-oss/ci/rust-checks@0.5.1
     inputs:
       stage: check
-  - component: gitlab.com/sakiori-oss/ci/ci-scripts@0.2.0
-  - component: gitlab.com/sakiori-oss/ci/tools@0.2.0
+  - component: gitlab.com/sakiori-oss/ci/ci-scripts@0.5.1
+  - component: gitlab.com/sakiori-oss/ci/tools@0.5.1
 
 stages:
   - check
@@ -200,11 +200,9 @@ check-build-linux:
 # A release binary depends on nothing but the tag's commit and the flow's
 # Rust image, so the release build restores no cache and compiles without
 # kache. Like every job here but the macOS builds, the release jobs run in
-# that image, RUST_IMAGE, which the flow names by a tag that is the flow's
-# own commit, not by a digest: the flow's README, "The image always belongs
-# to the pinned commit", says what holds the tag in place: the flow's
-# protected pipeline of that commit publishes it, and no later pipeline
-# replaces it.
+# that image, RUST_IMAGE, which the flow names by its tag and its digest, so
+# the runner pulls the image the pinned version was cut with and no other;
+# the flow's README, "A version names its images by digest", says how.
 release-build-linux:
   extends: .build-linux
   needs:

@@ -225,7 +225,7 @@ fn write(path: &Path, page: &[u8]) -> Result<()> {
 
 /// The cargo-about release the notices are generated with; CI installs the
 /// same one.
-const CARGO_ABOUT_VERSION: &str = "0.9.2";
+const CARGO_ABOUT_VERSION: &str = "0.9.3";
 
 /// The notices file and the copy of the toolchain's notices of the standard
 /// library that `notices` writes.
