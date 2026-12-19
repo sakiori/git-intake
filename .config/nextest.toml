@@ -1,0 +1,6 @@
+# The pipeline and a person's machine run the same profile. A test still running after five
+# minutes waits on something that never comes, and fails then instead of holding the pipeline
+# until its job's limit. Every test runs whatever fails before it, so one run names every failure.
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 5 }
+fail-fast = false

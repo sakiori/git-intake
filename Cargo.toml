@@ -69,6 +69,12 @@ mockito = "1.7.2"
 predicates = "3.1.4"
 tempfile = "3.27.0"
 
+# No debug information in a build or test, which inherits this profile: the
+# build directory stays smaller. A panic still names its file and line; a
+# backtrace of such a build names functions without them.
+[profile.dev]
+debug = false
+
 # Release binaries are shipped as small, self-contained downloads:
 # - lto and a single codegen unit let the optimiser see the whole program,
 #   which removes unused code across crates and shrinks the binary;

@@ -5,9 +5,11 @@
 # - A merge request pipeline checks the change: the flow's checks
 #   (formatting, Clippy, the tests with cargo-nextest, the minimum supported
 #   Rust version, cargo-deny, unused dependencies with cargo-shear, the
-#   crate's package, the pipeline's scripts), the tests against the oldest
-#   supported git, and, when the change can affect the build, the release
-#   archive of every Linux target, packed and checked as a release does.
+#   crate's package, the workspace against the flow's Rust standard, the
+#   pipeline's scripts), the tests against the oldest supported git, and,
+#   when the change can affect the build, the release archive of every Linux
+#   target, packed and checked as a release does. `mise run` on a machine runs
+#   the Rust checks with the same commands (CONTRIBUTING.md).
 # - A push to the default branch runs release-plz (release-plz.toml): it tags
 #   vX.Y.Z when Cargo.toml holds a version without a tag, which the merge of
 #   the release merge request brings, and opens or updates the release merge
@@ -35,9 +37,9 @@
 # the Rust release in it and every tool the jobs run, release-plz included;
 # this file pins only what the flow has no part in, the macOS virtual
 # machine image (MACOS_IMAGE) and the oldest git the tests run with
-# (test-git). The jobs that compile a change run
-# rustc through kache, the compile cache of the group's Linux runners
-# (.kache); the release's builds use none. Apple's SDK license permits
+# (.gitlab/scripts/test-git.sh). The jobs that compile a change run rustc
+# through kache, the compile cache of the group's Linux runners (.kache); the
+# release's builds use none. Apple's SDK license permits
 # building against the SDK only on Apple hardware, so the macOS targets are
 # built natively, with the Xcode Command Line Tools, on the project's own
 # Apple silicon runner, which takes only jobs tagged git-intake-macos, runs
@@ -46,7 +48,7 @@
 # job runs only in this project: forks release nothing.
 
 include:
-  - component: gitlab.com/sakiori-oss/ci/pipeline@0.5.1
+  - component: gitlab.com/sakiori-oss/ci/pipeline@0.7.0
     inputs:
       skip:
         # Merge request pipelines, release tags, the default branch's pushes
@@ -58,12 +60,12 @@ include:
           when: never
         - if: $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE =~ /^(push|schedule)$/
           when: never
-  - component: gitlab.com/sakiori-oss/ci/rust@0.5.1
-  - component: gitlab.com/sakiori-oss/ci/rust-checks@0.5.1
+  - component: gitlab.com/sakiori-oss/ci/rust@0.7.0
+  - component: gitlab.com/sakiori-oss/ci/rust-checks@0.7.0
     inputs:
       stage: check
-  - component: gitlab.com/sakiori-oss/ci/ci-scripts@0.5.1
-  - component: gitlab.com/sakiori-oss/ci/tools@0.5.1
+  - component: gitlab.com/sakiori-oss/ci/ci-scripts@0.7.0
+  - component: gitlab.com/sakiori-oss/ci/tools@0.7.0
 
 stages:
   - check
@@ -78,13 +80,6 @@ variables:
   # Rosetta.
   MACOS_IMAGE: ghcr.io/cirruslabs/macos-tahoe-base@sha256:4aaa751fa7538902d73c767f27a066fc87e83f183069da4e4b5022863abd4c77
 
-# The tests print the git they run with; a failing test does not stop the
-# others.
-test:
-  script:
-    - git --version
-    - cargo nextest run --workspace --locked --no-fail-fast
-
 # The scripts are checked whenever the other checks run, in their stage.
 ci-scripts:
   stage: check
@@ -93,25 +88,20 @@ ci-scripts:
       when: never
     - if: $CI_PIPELINE_SOURCE =~ /^(merge_request_event|web|api)$/
 
-# The tests against the oldest git the README supports, built from source.
-# It runs when the flow's checks run.
+# The tests against the oldest git the README supports, built from source:
+# `mise run test-git`, whose script pins the version. It runs when the flow's
+# checks run, in their stage.
 test-git:
   extends:
-    - .cargo-cache
+    - .rust-check
     - .kache
-  stage: check
-  needs: []
-  rules:
-    - if: $CI_COMMIT_TAG
-      when: never
-    - if: $CI_PIPELINE_SOURCE =~ /^(merge_request_event|web|api)$/
-  variables:
-    GIT_VERSION: 2.43.0
-    GIT_SHA256: 5446603e73d911781d259e565750dcd277a42836c8e392cac91cf137aa9b76ec
   cache:
-    - key: git-$GIT_VERSION-$RUST_IMAGE
+    - key:
+        files:
+          - .gitlab/scripts/test-git.sh
+        prefix: git-$RUST_IMAGE
       paths:
-        - .git-build/
+        - target/git-*/
     # The test job's downloads.
     - key:
         files:
@@ -123,20 +113,7 @@ test-git:
         - .cargo/git/db
       policy: pull
   script:
-    - |
-      prefix="$CI_PROJECT_DIR/.git-build/git-$GIT_VERSION"
-      if [ ! -x "$prefix/bin/git" ]; then
-        src=$(mktemp -d)
-        curl --fail --silent --show-error --location --proto '=https' --output "$src/git.tar.xz" \
-          "https://www.kernel.org/pub/software/scm/git/git-$GIT_VERSION.tar.xz"
-        echo "$GIT_SHA256  $src/git.tar.xz" | sha256sum --check --strict -
-        tar -C "$src" -xJf "$src/git.tar.xz"
-        make -C "$src/git-$GIT_VERSION" -j"$(nproc)" prefix="$prefix" \
-          NO_GETTEXT=YesPlease NO_TCLTK=YesPlease NO_PERL=YesPlease NO_PYTHON=YesPlease install > /dev/null
-      fi
-      export PATH="$prefix/bin:$PATH"
-      git --version | grep -Fqx "git version $GIT_VERSION"
-    - cargo nextest run --workspace --locked --no-fail-fast
+    - mise run test-git
 
 # Build, pack and check the release archive of every target with
 # .gitlab/scripts/build-archive.sh. The Linux targets are built by
