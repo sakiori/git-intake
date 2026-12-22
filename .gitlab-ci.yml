@@ -49,7 +49,7 @@
 # job runs only in this project: forks release nothing.
 
 include:
-  - component: gitlab.com/sakiori-oss/ci/pipeline@0.11.0
+  - component: gitlab.com/sakiori-oss/ci/pipeline@0.12.0
     inputs:
       skip:
         # Merge request pipelines, release tags, the default branch's pushes
@@ -61,12 +61,12 @@ include:
           when: never
         - if: $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE =~ /^(push|schedule)$/
           when: never
-  - component: gitlab.com/sakiori-oss/ci/rust@0.11.0
-  - component: gitlab.com/sakiori-oss/ci/rust-checks@0.11.0
+  - component: gitlab.com/sakiori-oss/ci/rust@0.12.0
+  - component: gitlab.com/sakiori-oss/ci/rust-checks@0.12.0
     inputs:
       stage: check
-  - component: gitlab.com/sakiori-oss/ci/ci-scripts@0.11.0
-  - component: gitlab.com/sakiori-oss/ci/tools@0.11.0
+  - component: gitlab.com/sakiori-oss/ci/ci-scripts@0.12.0
+  - component: gitlab.com/sakiori-oss/ci/tools@0.12.0
 
 stages:
   - check
