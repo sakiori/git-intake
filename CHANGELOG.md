@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.0
+
+### Minor Changes
+
+- **Breaking:** the files of a release have new names and addresses. An archive is `git-intake-X.Y.Z-<target>.tar.gz`, without a `v` before the version, at `https://gitlab.com/sakiori-oss/git-intake/-/releases/vX.Y.Z/downloads/<file>`, without `binaries/`. `SHA256SUMS` holds the checksum of every archive and `SHA256SUMS.sigstore.json` its signature; no archive has a checksum file or a signature of its own any more, and the certificate of the signature names the branch `main` instead of the release's tag. mise and cargo-binstall find the new names by themselves; a script that downloads an archive needs the new address. The archives also hold `README.md`. There is no archive for Macs with an Intel processor any more: build git-intake from source there, or stay on 0.7.2.
+
+### Patch Changes
+
+- `record = { file = "…", releases = "v*" }` of an upstream names a file, the upstream file, that says which release of the upstream the code contains and up to which commit it was taken, so that a release tool such as cutwater computes versions from it. Every update commits it, in push mode and in merge-request mode and after a catch-up merge, and `sync`, `land` and `finish` compare it with the upstream's tags and correct a wrong one before the update lands. `git intake record` writes it for a repository that starts to keep one, and `git intake record --check` and `git intake verify` fail when it does not match the code.
+
+  `sync` now removes the branch a closed merge request of the update left when its head is a catch-up merge. Until now it stopped with an error there until someone deleted the branch.
+
 ## 0.7.2 ([changes](https://gitlab.com/sakiori-oss/git-intake/compare/v0.7.1...v0.7.2)) - 2026-12-15
 
 ### Added
