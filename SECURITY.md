@@ -12,17 +12,7 @@ Please do not open a public issue or merge request for a vulnerability before a 
 
 ## Verifying a release
 
-Every archive of a release has a `.sha256` file and a Sigstore signature bundle, `.sigstore.json`, next to it, signed keylessly by the release pipeline of its tag. Check both before installing:
-
-```sh
-sha256sum -c git-intake-vX.Y.Z-<target>.tar.gz.sha256
-cosign verify-blob --bundle git-intake-vX.Y.Z-<target>.tar.gz.sigstore.json \
-  --certificate-identity "https://gitlab.com/sakiori-oss/git-intake//.gitlab-ci.yml@refs/tags/vX.Y.Z" \
-  --certificate-oidc-issuer https://gitlab.com \
-  git-intake-vX.Y.Z-<target>.tar.gz
-```
-
-The second command needs [cosign](https://docs.sigstore.dev/cosign/system_config/installation/); it confirms that the archive was signed by this project's pipeline for the tag `vX.Y.Z`. [RELEASING.md](RELEASING.md#checking-a-release) shows how to tie it to the tag's commit as well.
+The release pipeline signs the checksums of a release's archives, `SHA256SUMS`, keylessly with Sigstore; the signature is `SHA256SUMS.sigstore.json`. Before installing an archive, check both, with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/), as the README's [*Verifying the signature*](README.md#verifying-the-signature) shows: the signature confirms that this project's pipeline on `main` made the checksums, and the checksums cover every archive. [RELEASING.md](RELEASING.md#checking-a-release) shows how to tie them to the tag's commit as well.
 
 ## Threat model
 

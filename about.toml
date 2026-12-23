@@ -1,33 +1,6 @@
-# cargo-about configuration: `cargo run --locked -p xtask -- notices <dir>
-# <target>` writes the third-party notices that every release archive carries,
-# the crates' from this file and the template about.hbs.
-
-# The licenses of the crates the binary links, in order of preference: of a
-# crate offered under several licenses, the notices carry the first one listed
-# here. deny.toml allows the same licenses, and Unlicense besides, which no
-# crate needs here because each crate under it also offers MIT.
-accepted = [
-    "MIT",
-    "Apache-2.0",
-    "BSD-3-Clause",
-    "ISC",
-    "Unicode-3.0",
-    "CDLA-Permissive-2.0",
-]
-# The release targets: a crate only another platform uses is not linked.
-targets = [
-    "x86_64-unknown-linux-musl",
-    "aarch64-unknown-linux-musl",
-    "x86_64-apple-darwin",
-    "aarch64-apple-darwin",
-]
-# Build scripts' dependencies and dev-dependencies are not part of the binary.
-# Procedural macros are not either, but cargo-about cannot tell them apart, so
-# their notices are carried too.
-ignore-build-dependencies = true
-ignore-dev-dependencies = true
-# xtask is never published nor shipped.
-private = { ignore = true }
+# What the third-party notices of the release archives need to know about this
+# project's dependencies alone. The shared CI flow's component rust-archives
+# writes the notices; its README says what this file may hold.
 
 # ring is "Apache-2.0 AND ISC", with its terms spread over several files:
 # its own code under the ISC terms of LICENSE-other-bits, code from BoringSSL
@@ -36,11 +9,8 @@ private = { ignore = true }
 # cargo-about's built-in workaround for ring checks files of older releases,
 # so the license files are named here, each with the SHA-256 of the file; when
 # ring changes one, the notices refuse to build until it is checked again.
-# The copyright lines in the headers of ring's files, like those of every
-# other crate, are added by `xtask notices` under "Additional copyright
-# notices".
-[ring]
-clarify.license = "Apache-2.0 AND ISC"
+[ring.clarify]
+license = "Apache-2.0 AND ISC"
 
 [[ring.clarify.files]]
 path = "LICENSE-other-bits"

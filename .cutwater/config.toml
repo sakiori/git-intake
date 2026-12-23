@@ -1,0 +1,29 @@
+# The releases of git-intake, by cutwater; RELEASING.md says how one is made.
+
+# Merge requests land through the merge queue, the release merge request too;
+# cutwater leaves one assigned to this account as it is.
+[gitlab]
+merge-queue = ["sakiori-merge"]
+
+# `shipped` names the files a release is made of: a change to one needs a
+# changeset. Among them are xtask, which writes the manual pages, and
+# about.toml, which says where THIRD-PARTY-NOTICES.txt takes some licenses'
+# texts from. Two are left out on purpose, and a change to one that should be
+# released is given a changeset by hand:
+# - .gitlab-ci.yml, which pins the shared CI flow and with it the Rust release
+#   and the tools that build an archive: most raises change nothing a user
+#   would notice.
+# - deny.toml, whose list of accepted licenses the notices follow: its other
+#   changes concern advisories and checks, and a license is added to the list
+#   for a dependency, which changes Cargo.lock.
+[[unit]]
+name = "git-intake"
+path = "."
+adapter = "cargo"
+tag = "v{version}"
+shipped = ["/src/", "/xtask/src/", "/xtask/Cargo.toml", "/Cargo.toml", "/Cargo.lock", "/about.toml", "/LICENSE", "/README.md"]
+assets = [
+  "dist/git-intake-{version}-x86_64-unknown-linux-musl.tar.gz",
+  "dist/git-intake-{version}-aarch64-unknown-linux-musl.tar.gz",
+  "dist/git-intake-{version}-aarch64-apple-darwin.tar.gz",
+]

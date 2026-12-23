@@ -1,19 +1,12 @@
 # Changelog
 
-All notable changes to this project will be documented in this file.
-
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-
-## [Unreleased]
-
-## [0.7.2](https://gitlab.com/sakiori-oss/git-intake/compare/v0.7.1...v0.7.2) - 2026-12-15
+## 0.7.2 ([changes](https://gitlab.com/sakiori-oss/git-intake/compare/v0.7.1...v0.7.2)) - 2026-12-15
 
 ### Added
 
 - an update writes a changeset for the upstream release it takes
 
-## [0.7.1](https://gitlab.com/sakiori-oss/git-intake/compare/v0.7.0...v0.7.1) - 2026-11-28
+## 0.7.1 ([changes](https://gitlab.com/sakiori-oss/git-intake/compare/v0.7.0...v0.7.1)) - 2026-11-28
 
 ### Added
 
@@ -23,37 +16,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - land waits for the pipeline of the head after a push
 
-## [0.7.0](https://gitlab.com/sakiori-oss/git-intake/compare/v0.6.0...v0.7.0) - 2026-11-18
+## 0.7.0 ([changes](https://gitlab.com/sakiori-oss/git-intake/compare/v0.6.0...v0.7.0)) - 2026-11-18
 
 ### Added
 
 - [**breaking**] release tag creates the tag through the forge's API
 
-## [0.6.0](https://gitlab.com/sakiori-oss/git-intake/compare/v0.5.3...v0.6.0) - 2026-11-16
+## 0.6.0 ([changes](https://gitlab.com/sakiori-oss/git-intake/compare/v0.5.3...v0.6.0)) - 2026-11-16
 
 ### Added
 
 - [**breaking**] read the integration branch from the publish remote only
 
-## [0.5.3](https://gitlab.com/sakiori-oss/git-intake/compare/v0.5.2...v0.5.3) - 2026-11-09
+## 0.5.3 ([changes](https://gitlab.com/sakiori-oss/git-intake/compare/v0.5.2...v0.5.3)) - 2026-11-09
 
 ### Added
 
 - release version reports the previous release and the change
 
-## [0.5.2](https://gitlab.com/sakiori-oss/git-intake/compare/v0.5.1...v0.5.2) - 2026-11-08
+## 0.5.2 ([changes](https://gitlab.com/sakiori-oss/git-intake/compare/v0.5.1...v0.5.2)) - 2026-11-08
 
 ### Added
 
 - semantic versions for downstream releases
 
-## [0.5.1](https://gitlab.com/sakiori-oss/git-intake/compare/v0.5.0...v0.5.1) - 2026-11-06
+## 0.5.1 ([changes](https://gitlab.com/sakiori-oss/git-intake/compare/v0.5.0...v0.5.1)) - 2026-11-06
 
 ### Added
 
 - replace an untouched update merge request with a newer release
 
-## [0.5.0](https://gitlab.com/sakiori-oss/git-intake/compare/v0.4.1...v0.5.0) - 2026-11-06
+## 0.5.0 ([changes](https://gitlab.com/sakiori-oss/git-intake/compare/v0.4.1...v0.5.0)) - 2026-11-06
 
 ### Added
 
@@ -63,7 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - [**breaking**] push from a GitLab job with an access token, in a checkout of any owner
 
-## [0.4.1](https://gitlab.com/sakiori-oss/git-intake/compare/v0.4.0...v0.4.1) - 2026-11-01
+## 0.4.1 ([changes](https://gitlab.com/sakiori-oss/git-intake/compare/v0.4.0...v0.4.1)) - 2026-11-01
 
 ### Added
 
@@ -73,7 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Fetches of the publish remote no longer apply the remote's configured refspecs, so no command moves the repository's own branches or tags
 
-## [0.4.0](https://gitlab.com/sakiori-oss/git-intake/-/compare/v0.3.7...v0.4.0)
+## 0.4.0 ([changes](https://gitlab.com/sakiori-oss/git-intake/-/compare/v0.3.7...v0.4.0))
 
 ### Added
 
@@ -84,7 +77,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Releases are published as GitLab releases of the public project `sakiori-oss/git-intake`. Install with mise's `gitlab:sakiori-oss/git-intake`, `cargo binstall --git` or `cargo install --git`, or download a release archive, which comes with a `.sha256` checksum and a Sigstore signature bundle
 - A build from source reports its release's version instead of `0.0.0`
 
-## [0.3.7](https://gitlab.com/sakiori-oss/git-intake/-/compare/v0.3.6...v0.3.7)
+## 0.3.7 ([changes](https://gitlab.com/sakiori-oss/git-intake/-/compare/v0.3.6...v0.3.7))
 
 ### Added
 
@@ -138,7 +131,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Order a port update's commits with one rev-list
 
-## [0.3.6](https://gitlab.com/sakiori-oss/git-intake/-/compare/v0.3.5...v0.3.6)
+## 0.3.6 ([changes](https://gitlab.com/sakiori-oss/git-intake/-/compare/v0.3.5...v0.3.6))
 
 ### Added
 
@@ -150,19 +143,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Refuse a rewound local integration branch and keep commits on a detached catch-up
 - Tell unpublished local commits from a rewritten remote
 
-## [0.3.5](https://gitlab.com/sakiori-oss/git-intake/-/compare/v0.3.4...v0.3.5)
+## 0.3.5 ([changes](https://gitlab.com/sakiori-oss/git-intake/-/compare/v0.3.4...v0.3.5))
 
 ### Added
 
 - Follow upstreams at their release tags and record the merged tag
 
-## [0.3.4](https://gitlab.com/sakiori-oss/git-intake/-/compare/v0.3.3...v0.3.4)
+## 0.3.4 ([changes](https://gitlab.com/sakiori-oss/git-intake/-/compare/v0.3.3...v0.3.4))
 
 ### Added
 
 - Checks receive the update's base, head and upstream targets
 
-## [0.3.3](https://gitlab.com/sakiori-oss/git-intake/-/compare/v0.3.2...v0.3.3)
+## 0.3.3 ([changes](https://gitlab.com/sakiori-oss/git-intake/-/compare/v0.3.2...v0.3.3))
 
 ### Added
 
@@ -176,7 +169,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Finish fails on a changed merge request and refuses --no-publish while waiting
 - Warn once about another release, and name the releases of each state format
 
-## [0.3.2](https://gitlab.com/sakiori-oss/git-intake/-/compare/v0.3.1...v0.3.2)
+## 0.3.2 ([changes](https://gitlab.com/sakiori-oss/git-intake/-/compare/v0.3.1...v0.3.2))
 
 ### Fixed
 
@@ -184,14 +177,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keep a bare repository's update worktree and find an interrupted one
 - Never take a user's worktree on the update branch for the update worktree
 
-## [0.3.1](https://gitlab.com/sakiori-oss/git-intake/-/compare/v0.3.0...v0.3.1)
+## 0.3.1 ([changes](https://gitlab.com/sakiori-oss/git-intake/-/compare/v0.3.0...v0.3.1))
 
 ### Fixed
 
 - Keep sync records that a merge request merged with a merge commit. The tool reads its history along the integration line: the first-parent line, plus what each merge on it brought in through its second parent. `status`, `start`, `log` and `doctor` now see an update merged with a merge commit, including GitLab's semi-linear method, and a path imported on a merged branch.
 - An older sync record merged later never moves an upstream's last synced commit back.
 
-## [0.3.0](https://gitlab.com/sakiori-oss/git-intake/-/compare/v0.2.2...v0.3.0)
+## 0.3.0 ([changes](https://gitlab.com/sakiori-oss/git-intake/-/compare/v0.2.2...v0.3.0))
 
 ### Added
 
@@ -203,7 +196,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - [**breaking**] The `remote` and `mirror` settings and the `fetch` command. Give every upstream a `url`, and finish or abort an update started by an earlier release with that release.
 
-## [0.2.2](https://gitlab.com/sakiori-oss/git-intake/-/compare/v0.2.1...v0.2.2)
+## 0.2.2 ([changes](https://gitlab.com/sakiori-oss/git-intake/-/compare/v0.2.1...v0.2.2))
 
 ### Fixed
 
@@ -215,7 +208,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Locate the main worktree when the git directory lies outside it
 - Complete finish and abort when run from inside the update worktree
 
-## [0.2.1](https://gitlab.com/sakiori-oss/git-intake/-/compare/v0.2.0...v0.2.1)
+## 0.2.1 ([changes](https://gitlab.com/sakiori-oss/git-intake/-/compare/v0.2.0...v0.2.1))
 
 ### Added
 
@@ -223,7 +216,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Resolve chosen targets only through upstream tags and check mirrors at start
 - Take an upstream at a chosen revision with `start <upstream>=<rev>`
 
-## [0.2.0](https://gitlab.com/sakiori-oss/git-intake/-/compare/v0.1.0...v0.2.0)
+## 0.2.0 ([changes](https://gitlab.com/sakiori-oss/git-intake/-/compare/v0.1.0...v0.2.0))
 
 ### Added
 
@@ -235,7 +228,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [**breaking**] `publish` is a table with `remote` and `via` (`push` or `merge-request`); `publish = "<remote>"` becomes `publish = { remote = "<remote>" }`
 - `abort` removes the update's logs and names only the branches the configuration has
 
-## [0.1.0](https://gitlab.com/sakiori-oss/git-intake/-/tags/v0.1.0)
+## 0.1.0 ([tag](https://gitlab.com/sakiori-oss/git-intake/-/tags/v0.1.0))
 
 ### Added
 

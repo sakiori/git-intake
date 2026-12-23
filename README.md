@@ -26,7 +26,7 @@ Requires Git 2.43 or later and a POSIX `sh`. The tool is a single binary, `git-i
 
 While the version is `0.x`, the formats of `.git-intake.toml` and of the update state may change between releases; a release that changes them says how to move to it, as *Upgrading to the publish remote's integration tip* does for this one.
 
-Releases provide prebuilt binaries for `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `aarch64-apple-darwin` and `x86_64-apple-darwin`. The Linux binaries are static and run on any distribution and in minimal CI images. The macOS binaries need macOS 11 or later and check the forge's TLS certificate against the keychain. Release archives start with 0.4.0.
+Releases provide prebuilt binaries for `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` and `aarch64-apple-darwin`; on a Mac with an Intel processor, build from source. The Linux binaries are static and run on any distribution and in minimal CI images. The macOS binary needs macOS 11 or later and checks the forge's TLS certificate against the keychain. Release archives start with 0.4.0.
 
 ### With mise
 
@@ -49,11 +49,12 @@ cargo install --locked --git https://gitlab.com/sakiori-oss/git-intake --tag vX.
 
 ### Direct download
 
-Each [release](https://gitlab.com/sakiori-oss/git-intake/-/releases) lists its archives, `git-intake-vX.Y.Z-<target>.tar.gz`, each with a `.sha256` checksum and a `.sigstore.json` signature bundle, and `SHA256SUMS` over all archives with its own bundle. An archive holds:
+Each [release](https://gitlab.com/sakiori-oss/git-intake/-/releases) lists its archives, `git-intake-X.Y.Z-<target>.tar.gz`, `SHA256SUMS` with the checksum of each, and `SHA256SUMS.sigstore.json`, the signature of the checksums. An archive holds:
 
 ```
 git-intake
 LICENSE
+README.md
 THIRD-PARTY-NOTICES.txt
 RUST-LIBRARY-COPYRIGHT.html
 man/man1/git-intake.1
@@ -63,31 +64,33 @@ man/man1/git-intake-<command>.1
 These commands install the tool anywhere, a CI job included, without a token:
 
 ```sh
-tag=vX.Y.Z  # the release to install
+version=X.Y.Z  # the release to install
 target=x86_64-unknown-linux-musl
-file="git-intake-$tag-$target.tar.gz"
-base="https://gitlab.com/sakiori-oss/git-intake/-/releases/$tag/downloads/binaries"
+file="git-intake-$version-$target.tar.gz"
+base="https://gitlab.com/sakiori-oss/git-intake/-/releases/v$version/downloads"
 curl --fail --location --remote-name "$base/$file"
-curl --fail --location --remote-name "$base/$file.sha256"
-sha256sum -c "$file.sha256"   # on macOS: shasum -a 256 -c "$file.sha256"
+curl --fail --location --remote-name "$base/SHA256SUMS"
+sha256sum --check --ignore-missing SHA256SUMS   # on macOS: shasum -a 256 --check --ignore-missing SHA256SUMS
 tar -xzf "$file" -C /usr/local/bin git-intake
 ```
+
+The files of the releases up to 0.7.2 have other names; the README at a release's tag gives them.
 
 To install the manual pages as well, extract them into a manual directory, for example `tar -xzf "$file" -C /usr/local/share man`.
 
 ### Verifying the signature
 
-The release pipeline signs every archive and `SHA256SUMS` with [Sigstore](https://www.sigstore.dev/)'s keyless signing, recorded in its public transparency log. With [cosign](https://docs.sigstore.dev/cosign/system_config/installation/), check that an archive was signed by the pipeline of its tag:
+The release pipeline signs `SHA256SUMS` with [Sigstore](https://www.sigstore.dev/)'s keyless signing, recorded in its public transparency log, and `SHA256SUMS` covers every archive. With [cosign](https://docs.sigstore.dev/cosign/system_config/installation/), check that this project's pipeline on `main` signed the checksums, and then the archive against them:
 
 ```sh
-curl --fail --location --remote-name "$base/$file.sigstore.json"
-cosign verify-blob --bundle "$file.sigstore.json" \
-  --certificate-identity "https://gitlab.com/sakiori-oss/git-intake//.gitlab-ci.yml@refs/tags/$tag" \
-  --certificate-oidc-issuer https://gitlab.com \
-  "$file"
+curl --fail --location --remote-name "$base/SHA256SUMS.sigstore.json"
+cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity https://gitlab.com/sakiori-oss/git-intake//.gitlab-ci.yml@refs/heads/main \
+  --certificate-oidc-issuer https://gitlab.com SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-The double slash separates the project from the path of its CI configuration. `SHA256SUMS` is checked the same way, and `sha256sum -c SHA256SUMS --ignore-missing` then checks any archive.
+The double slash separates the project from the path of its CI configuration.
 
 ### From source
 
@@ -193,7 +196,7 @@ The steps below make a fork in throwaway repositories and run as they are in an 
 
 ## Releases
 
-Each release is a [GitLab release](https://gitlab.com/sakiori-oss/git-intake/-/releases) with the archives described under *Installation*. [CHANGELOG.md](CHANGELOG.md) lists the changes of every release. Versions come from the [Conventional Commits](https://www.conventionalcommits.org/) since the last release, through [release-plz](https://release-plz.dev/): in `0.x` a breaking change raises the minor version, and a feature, fix, performance change or revert the patch version. [RELEASING.md](RELEASING.md) is the maintainers' runbook.
+Each release is a [GitLab release](https://gitlab.com/sakiori-oss/git-intake/-/releases) with the archives described under *Installation*. [CHANGELOG.md](CHANGELOG.md) lists the changes of every release. In `0.x` a breaking change raises the minor version, and a feature or a fix the patch version. [RELEASING.md](RELEASING.md) is the maintainers' runbook.
 
 ## Configuration
 

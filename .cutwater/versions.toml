@@ -1,0 +1,5 @@
+# The released version of every unit, and the tag of its release. Only `cutwater
+# init` and `cutwater version` write this file.
+
+[units]
+git-intake = { version = "0.7.2", seeded = true }

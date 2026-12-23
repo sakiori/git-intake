@@ -9,15 +9,15 @@ description = "Merge-based, verified, resumable updates of a downstream reposito
 readme = "README.md"
 keywords = ["git", "upstream", "fork", "merge", "monorepo"]
 categories = ["command-line-utilities", "development-tools"]
-# The published crate holds what building and installing the binary needs.
-include = ["/src/", "/Cargo.lock", "/LICENSE", "/README.md"]
+# The crate is not on crates.io: a release is its archives, and cutwater, which
+# makes the releases, asks no registry about a crate that says so.
+publish = false
 
 # cargo-binstall downloads the release archive of the target instead of
-# building the crate: git-intake-vX.Y.Z-<target>.tar.gz with the binary at its
-# root (see .gitlab/scripts/build-archive.sh), through the permanent URL of
-# the GitLab Release's link to it.
+# building the crate: git-intake-X.Y.Z-<target>.tar.gz with the binary at its
+# root, through the permanent URL of the GitLab Release's link to it.
 [package.metadata.binstall]
-pkg-url = "{ repo }/-/releases/v{ version }/downloads/binaries/{ name }-v{ version }-{ target }.tar.gz"
+pkg-url = "{ repo }/-/releases/v{ version }/downloads/{ name }-{ version }-{ target }.tar.gz"
 bin-dir = "{ bin }{ binary-ext }"
 pkg-fmt = "tgz"
 

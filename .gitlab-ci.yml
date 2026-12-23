@@ -1,97 +1,76 @@
 # The pipeline of git-intake on GitLab.com, on the shared CI flow of
-# sakiori-oss/ci, whose README describes the components included below and
-# the project settings they rely on.
+# sakiori-oss/ci and the release component of sakiori-oss/cutwater, whose
+# READMEs describe the components included below and the project settings
+# they rely on.
 #
 # - A merge request pipeline checks the change: the flow's checks
 #   (formatting, Clippy, the tests with cargo-nextest, the minimum supported
 #   Rust version, cargo-deny, unused dependencies with cargo-shear, the
-#   crate's package, the workspace against the flow's Rust standard, the
-#   pipeline's scripts), the tests against the oldest supported git, and,
-#   when the change can affect the build, the release archive of every Linux
-#   target, packed and checked as a release does. `mise run` on a machine runs
-#   the Rust checks with the same commands (CONTRIBUTING.md).
-# - A push to the default branch runs release-plz (release-plz.toml): it tags
-#   vX.Y.Z when Cargo.toml holds a version without a tag, which the merge of
-#   the release merge request brings, and opens or updates the release merge
-#   request with the next version and its CHANGELOG.md entry.
-# - The pipeline of a protected tag vX.Y.Z releases: the guard checks the tag,
-#   every target is built, the macOS targets on the project's own macOS
-#   runner, cosign signs the archives and SHA256SUMS keylessly
-#   with the job's GitLab ID token, the files go to the generic package
-#   registry, and the GitLab Release is created last, with the changelog entry
-#   and a link to every file.
-# - The weekly schedule runs the flow's job advisories, so that a new RustSec
-#   advisory fails without a change. A pipeline started by hand runs the merge
-#   request pipeline's checks and builds every Linux target, publishing
-#   nothing.
+#   workspace against the flow's Rust standard, the tool versions of
+#   mise.toml, the pipeline's scripts), the tests against the oldest supported
+#   git, and cutwater-check, which asks a change to what a release ships for a
+#   changeset. When the change can affect the build, archives-linux builds the
+#   release archives of the Linux targets. `mise run` on a machine runs the
+#   Rust checks with the same commands (CONTRIBUTING.md). A pipeline started
+#   by hand runs the checks alone.
+# - The release merge request, from the branch cutwater/release, builds the
+#   archives of every target, and cutwater-goal checks the release.
+# - A push to the default branch runs cutwater-mr, which keeps the release
+#   merge request. When the commit is that of a landed release merge request,
+#   archives-linux and archives-macos build the archives, and cutwater-publish
+#   signs SHA256SUMS over them, uploads them, tags the commit vX.Y.Z and
+#   creates the GitLab Release; in every other pipeline of the default branch
+#   it checks that the last release is complete.
+# - The weekly schedule also runs the flow's job advisories, so that a new
+#   RustSec advisory fails without a change.
+# - A tag starts no pipeline: cutwater-publish creates it once the files are
+#   uploaded.
 #
-# The release jobs are this project's own and stay in this file: the flow's
-# components check, and nothing the flow defines builds, signs or publishes a
-# release. RELEASING.md describes the project settings the release relies on
-# and the recovery of a release that stopped.
-#
-# The flow's pipeline component chooses each pipeline's runner: a pipeline of
-# a protected ref, a release tag's or the default branch's, runs on the
-# group's runner tagged linux, which takes protected refs only, and clones a
-# fresh working copy for each job; every other pipeline runs on an
-# unprotected one. The version of the flow pinned below pins the job image,
-# the Rust release in it and every tool the jobs run, release-plz included;
-# this file pins only what the flow has no part in, the macOS virtual
-# machine image (MACOS_IMAGE) and the oldest git the tests run with
-# (.gitlab/scripts/test-git.sh). The jobs that compile a change run rustc
-# through kache, the compile cache of the group's Linux runners (.kache); the
-# release's builds use none. Apple's SDK license permits
-# building against the SDK only on Apple hardware, so the macOS targets are
-# built natively, with the Xcode Command Line Tools, on the project's own
-# Apple silicon runner, which takes only jobs tagged git-intake-macos, runs
-# them only for protected release tags, and runs each in a fresh macOS
-# virtual machine that is deleted after the job. Every tag pipeline's release
-# job runs only in this project: forks release nothing.
+# RELEASING.md says how a release is made, what it relies on in the project's
+# settings and how to finish one that stopped. The version of the flow pinned
+# below pins the job images, the Rust release and every tool the jobs run;
+# this project pins only the oldest git the tests run with
+# (.gitlab/scripts/test-git.sh) and the version of cutwater.
 
 include:
-  - component: gitlab.com/sakiori-oss/ci/pipeline@0.12.0
+  - component: gitlab.com/sakiori-oss/ci/pipeline@0.15.0
     inputs:
       skip:
-        # Merge request pipelines, release tags, the default branch's pushes
-        # and schedules, and a branch's pipelines started by hand or by the
-        # API run; no other pipeline does.
-        - if: $CI_COMMIT_TAG && $CI_COMMIT_TAG !~ /^v\d+\.\d+\.\d+$/
+        # Merge request pipelines, the default branch's pushes and schedules,
+        # and a branch's pipelines started by hand or by the API run; no other
+        # pipeline does.
+        - if: $CI_COMMIT_TAG
           when: never
         - if: $CI_COMMIT_BRANCH && $CI_PIPELINE_SOURCE !~ /^(push|schedule|web|api)$/
           when: never
         - if: $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE =~ /^(push|schedule)$/
           when: never
-  - component: gitlab.com/sakiori-oss/ci/rust@0.12.0
-  - component: gitlab.com/sakiori-oss/ci/rust-checks@0.12.0
+  - component: gitlab.com/sakiori-oss/ci/rust@0.15.0
+  - component: gitlab.com/sakiori-oss/ci/rust-checks@0.15.0
+  - component: gitlab.com/sakiori-oss/ci/ci-scripts@0.15.0
+  # The jobs archives-linux and archives-macos.
+  - component: gitlab.com/sakiori-oss/ci/rust-archives@0.15.0
     inputs:
-      stage: check
-  - component: gitlab.com/sakiori-oss/ci/ci-scripts@0.12.0
-  - component: gitlab.com/sakiori-oss/ci/tools@0.12.0
+      add-files:
+        - cargo run --locked --quiet -p xtask -- man "$ARCHIVE_DIR/man/man1"
+  # The jobs cutwater-check, cutwater-goal, cutwater-mr, cutwater-released and
+  # cutwater-publish.
+  - component: gitlab.com/sakiori-oss/cutwater/release@0.4.0
+    inputs:
+      image: $RUST_IMAGE
+      # The component runs cutwater-publish on the tags given here alone; this
+      # is the flow's.
+      publish-tags: [$LINUX_RUNNER]
+      sign-checksums: true
 
-stages:
-  - check
-  - build
-  - sign
-  - publish
-  - release
-
-variables:
-  # The macOS virtual machine image of the macOS builds, Cirrus Labs' base
-  # image of macOS 26, with the Xcode Command Line Tools, gitlab-runner and
-  # Rosetta.
-  MACOS_IMAGE: ghcr.io/cirruslabs/macos-tahoe-base@sha256:4aaa751fa7538902d73c767f27a066fc87e83f183069da4e4b5022863abd4c77
-
-# The scripts are checked whenever the other checks run, in their stage.
+# The scripts are checked whenever the other checks run.
 ci-scripts:
-  stage: check
   rules:
-    - if: $CI_COMMIT_TAG
-      when: never
     - if: $CI_PIPELINE_SOURCE =~ /^(merge_request_event|web|api)$/
 
 # The tests against the oldest git the README supports, built from source:
 # `mise run test-git`, whose script pins the version. It runs when the flow's
-# checks run, in their stage.
+# checks run.
 test-git:
   extends:
     - .rust-check
@@ -117,251 +96,3 @@ test-git:
       policy: pull
   script:
     - mise run test-git
-
-# Build, pack and check the release archive of every target with
-# .gitlab/scripts/build-archive.sh. The Linux targets are built by
-# check-build-linux for a merge request that can change the build and for a
-# pipeline started by hand, so that a release never meets a broken build for
-# the first time, and by release-build-linux for a release tag, after the
-# guard; the macOS targets only for a release tag, by release-build-macos on
-# the project's macOS runner, so that it never runs the code of a merge
-# request. The Linux builds take zig, cargo-zigbuild and cargo-about from the
-# flow's image, and its Rust: the flow's rust component lets rustup install
-# no other, so a rust-toolchain.toml that names another release fails the
-# build.
-.build-linux:
-  stage: build
-  parallel:
-    matrix:
-      - TARGET:
-          - x86_64-unknown-linux-musl
-          - aarch64-unknown-linux-musl
-  script:
-    - rustup target add "$TARGET"
-    - rustup component add rust-src
-    - .gitlab/scripts/build-archive.sh "$TARGET"
-  artifacts:
-    paths:
-      - dist/
-    expire_in: 30 days
-
-# kache and the cache of Cargo's downloads speed up the builds that check a
-# change; a merge request pipeline compares the changes with the merge
-# request's target branch.
-check-build-linux:
-  extends: [.build-linux, .kache]
-  needs: []
-  rules:
-    - if: $CI_COMMIT_TAG
-      when: never
-    - if: $CI_PIPELINE_SOURCE =~ /^(web|api)$/
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths:
-          - Cargo.toml
-          - Cargo.lock
-          - rust-toolchain.toml
-          - about.toml
-          - about.hbs
-          - LICENSE
-          - src/**/*
-          - xtask/**/*
-          - .gitlab/scripts/**/*
-          - .gitlab-ci.yml
-  cache:
-    key:
-      files:
-        - Cargo.lock
-      prefix: build-$TARGET
-    paths:
-      - .cargo/registry/index
-      - .cargo/registry/cache
-
-# A release binary depends on nothing but the tag's commit and the flow's
-# Rust image, so the release build restores no cache and compiles without
-# kache. Like every job here but the macOS builds, the release jobs run in
-# that image, RUST_IMAGE, which the flow names by its tag and its digest, so
-# the runner pulls the image the pinned version was cut with and no other;
-# the flow's README, "A version names its images by digest", says how.
-release-build-linux:
-  extends: .build-linux
-  needs:
-    - job: release-guard
-      artifacts: false
-  interruptible: false
-  retry: 0
-  rules:
-    - if: $CI_COMMIT_TAG && $CI_PROJECT_PATH == "sakiori-oss/git-intake"
-  cache: []
-
-# Each job runs in a virtual machine cloned from MACOS_IMAGE and deleted
-# after it, so nothing a build runs outlives the job. It uses nothing of the
-# image but the shell, git, curl, the Xcode Command Line Tools and Rosetta,
-# with which build-archive.sh runs the x86_64 binary. The flow's tools
-# component, which needs bash, curl and tar there, installs only the tools
-# SAKIORI_CI_TOOLS names: rust, which runs the installer of rustup the list
-# pins, keeps rustup at that release and installs the list's Rust into the
-# job's own RUSTUP_HOME and CARGO_HOME, and cargo-about for the notices. It
-# caches nothing.
-release-build-macos:
-  stage: build
-  image: $MACOS_IMAGE
-  tags:
-    - git-intake-macos
-  needs:
-    - job: release-guard
-      artifacts: false
-  interruptible: false
-  retry: 0
-  rules:
-    - if: $CI_COMMIT_TAG && $CI_PROJECT_PATH == "sakiori-oss/git-intake"
-  timeout: 1h
-  parallel:
-    matrix:
-      - TARGET:
-          - aarch64-apple-darwin
-          - x86_64-apple-darwin
-  cache: []
-  variables:
-    GIT_STRATEGY: clone
-    RUSTUP_HOME: $CI_PROJECT_DIR/.rustup
-    SAKIORI_CI_TOOLS: rust cargo-about
-  before_script:
-    # The runner refuses any other job before it starts a virtual machine;
-    # the job refuses it again, before it downloads anything.
-    - |
-      [ "${CI_COMMIT_REF_PROTECTED:-}" = true ] || { echo "the macOS builds run only for a protected tag" >&2; exit 1; }
-      printf '%s\n' "${CI_COMMIT_TAG:-}" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+' \
-        || { echo "the macOS builds run only for a release tag vX.Y.Z, not '${CI_COMMIT_TAG:-}'" >&2; exit 1; }
-    - !reference [.tools, before_script]
-  script:
-    - rustup target add aarch64-apple-darwin x86_64-apple-darwin
-    - rustup component add rust-src
-    - .gitlab/scripts/build-archive.sh "$TARGET"
-  artifacts:
-    paths:
-      - dist/
-    expire_in: 30 days
-
-release-guard:
-  stage: check
-  needs: []
-  interruptible: false
-  retry: 0
-  rules:
-    - if: $CI_COMMIT_TAG && $CI_PROJECT_PATH == "sakiori-oss/git-intake"
-  variables:
-    GIT_DEPTH: 0
-  script:
-    - .gitlab/scripts/release-guard.sh
-  artifacts:
-    paths:
-      - release-notes.md
-    expire_in: 30 days
-
-# The only job that holds an ID token for Sigstore; it runs no code of the
-# build. cosign is the flow's image's.
-sign:
-  stage: sign
-  interruptible: false
-  retry: 0
-  rules:
-    - if: $CI_COMMIT_TAG && $CI_PROJECT_PATH == "sakiori-oss/git-intake"
-  needs:
-    - job: release-build-linux
-      artifacts: true
-    - job: release-build-macos
-      artifacts: true
-  id_tokens:
-    SIGSTORE_ID_TOKEN:
-      aud: sigstore
-  script:
-    - .gitlab/scripts/sign.sh
-  artifacts:
-    paths:
-      - dist/
-    expire_in: 30 days
-
-# One release publishes at a time. jq is the flow's image's.
-publish:
-  stage: publish
-  interruptible: false
-  retry: 0
-  rules:
-    - if: $CI_COMMIT_TAG && $CI_PROJECT_PATH == "sakiori-oss/git-intake"
-  needs:
-    - job: release-guard
-      artifacts: true
-    - job: sign
-      artifacts: true
-  resource_group: release-publish
-  script:
-    - .gitlab/scripts/publish.sh
-
-# release-plz on the default branch. RELEASE_PLZ_TOKEN, the personal access
-# token of the release service account of the group sakiori-oss, a Maintainer
-# of the group, with the api and write_repository scopes, is a protected, masked
-# and hidden variable of the project scoped to the environment release-plz, so
-# that only these jobs receive it. The account pushes the release branch
-# and the tag, whose pipeline then releases, and opens the release merge
-# request; the release merge request's commit is authored and committed as
-# Sakiori <oss@sakiori.app>. release-plz is the release of the flow's list,
-# which the flow's Rust image carries.
-.release-plz:
-  stage: release
-  needs: []
-  interruptible: false
-  retry: 0
-  rules:
-    # Forks release nothing.
-    - if: $CI_PROJECT_PATH == "sakiori-oss/git-intake" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
-  environment:
-    name: release-plz
-    action: prepare
-  resource_group: release-plz
-  variables:
-    GIT_DEPTH: 0
-  before_script:
-    - '[ -n "${RELEASE_PLZ_TOKEN:-}" ] || { echo "RELEASE_PLZ_TOKEN is not set; RELEASING.md describes it" >&2; exit 1; }'
-    - release-plz --version
-    # release-plz works on the branch; a newer push leaves this pipeline
-    # behind, and the newer pipeline releases instead.
-    - git checkout -B "$CI_COMMIT_BRANCH" "$CI_COMMIT_SHA"
-    - git fetch --quiet --tags origin
-    - |
-      if [ "$(git ls-remote origin "refs/heads/$CI_COMMIT_BRANCH" | cut -f1)" != "$CI_COMMIT_SHA" ]; then
-        echo "$CI_COMMIT_BRANCH moved on from $CI_COMMIT_SHA; its newer pipeline runs release-plz"
-        exit 0
-      fi
-    - git config user.name Sakiori
-    - git config user.email oss@sakiori.app
-    - git remote set-url origin "$CI_PROJECT_URL.git"
-    # The runner's own git configuration, which the clone's includes, carries the
-    # job token, which may not push: a rewrite of the server's URLs into ones with
-    # the token, or a credential helper. The job drops it, and any global
-    # configuration, and answers the server, and no other host, with the release
-    # token alone, which stays in the environment.
-    - export GIT_CONFIG_GLOBAL="$(mktemp)"
-    - git config --local --unset-all include.path || true
-    - git config --unset-all credential.helper || true
-    - git config --add "credential.$CI_SERVER_URL.helper" ''
-    - git config --add "credential.$CI_SERVER_URL.helper" '!f() { echo username=release-plz; echo "password=$RELEASE_PLZ_TOKEN"; }; f'
-    - |
-      case "$(git remote get-url --push origin)" in
-        *@*) echo "git rewrites the push URL to carry credentials; it must reach the server without them" >&2; exit 1 ;;
-      esac
-      answer=$(printf 'url=%s\n\n' "$CI_PROJECT_URL.git" | GIT_TERMINAL_PROMPT=0 git credential fill | sed -n 's/^password=//p')
-      [ "$answer" = "$RELEASE_PLZ_TOKEN" ] || { echo "git answers the server with a credential other than RELEASE_PLZ_TOKEN" >&2; exit 1; }
-    - export GIT_TOKEN="$RELEASE_PLZ_TOKEN"
-
-release-plz-release:
-  extends: .release-plz
-  script:
-    - release-plz release --forge gitlab --repo-url "$CI_PROJECT_URL" --output json
-
-release-plz-pr:
-  extends: .release-plz
-  needs:
-    - release-plz-release
-  script:
-    - release-plz release-pr --forge gitlab --repo-url "$CI_PROJECT_URL" --output json
