@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 
+use crate::config::{self, Config, Upstream};
 use crate::git::Git;
 use crate::integration_line;
 
@@ -405,6 +406,50 @@ pub fn parse_log(out: &str) -> Vec<Record> {
 
 fn first_value(field: &str) -> &str {
     field.split(',').next().unwrap_or("").trim()
+}
+
+/// The record of each upstream's last synced commit at `tip`, by upstream
+/// name, from the local history alone. The records below the synced commits
+/// of a first reading are inherited from an upstream and left out, and a
+/// record counts as this repository's own only when the configuration
+/// committed at its merge names that upstream at the same URL.
+pub fn own(git: &Git, config: &Config, tip: &str) -> Result<HashMap<String, Record>> {
+    let first = latest(git, &records(git, tip, &[])?)?;
+    let mut targets = Vec::new();
+    for up in &config.upstreams {
+        if let Some(r) = first.get(&up.name)
+            && git.object_exists(&r.target)?
+        {
+            targets.push(r.target.clone());
+        }
+    }
+    let mut latest = if targets.is_empty() {
+        first
+    } else {
+        latest(git, &records(git, tip, &targets)?)?
+    };
+    let mut own = HashMap::new();
+    for up in &config.upstreams {
+        if let Some(r) = latest.remove(&up.name)
+            && made_here(git, &r.commit, up)?
+        {
+            own.insert(up.name.clone(), r);
+        }
+    }
+    Ok(own)
+}
+
+/// Whether the configuration committed at `merge` names `up` at its URL,
+/// so that a sync record there is this repository's, not one an upstream's
+/// history brought in.
+fn made_here(git: &Git, merge: &str, up: &Upstream) -> Result<bool> {
+    let Some(text) = git.show_file(merge, config::FILE_NAME)? else {
+        return Ok(false);
+    };
+    Ok(config::parse(&text).is_ok_and(|c| {
+        c.upstream(&up.name)
+            .is_some_and(|u| u.url == up.url && u.branch == up.branch)
+    }))
 }
 
 /// The record of each upstream's last synced commit, by upstream name:

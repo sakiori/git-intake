@@ -8,9 +8,10 @@
 //! upstream the merge request's update takes and moves none of them back,
 //! and the merge request is untouched and was opened at least
 //! `replace_after` ago. Untouched means that its branch holds only the
-//! tool's sync merges, at targets its own rules chose, and catch-up merges,
-//! none of which needed a resolution, and that the forge shows no approval
-//! or review, no requested reviewer, no comment other than its system notes,
+//! tool's sync merges, at targets its own rules chose, catch-up merges, none
+//! of which needed a resolution, its commits of changesets, and commits of
+//! upstream files alone, and that the forge shows no approval or review, no
+//! requested reviewer, no comment other than its system notes,
 //! no reaction, no assignee, no draft flag and no automatic merge. Whatever
 //! the forge does not let the token read counts as touched, so every doubt
 //! keeps the merge request.
@@ -36,6 +37,7 @@ use crate::repo::Repo;
 use crate::state::QueuedUpstream;
 use crate::tags::TagPattern;
 use crate::update_line::{History, LineCommit};
+use crate::upstream_file;
 
 /// What `sync` does with the update's open merge request.
 pub enum Decision {
@@ -283,7 +285,8 @@ fn shown(at: jiff::Timestamp) -> String {
 
 /// Why the branch of the merge request whose update line is `history` is
 /// not untouched: a commit on the line that is neither a sync merge of a
-/// follow upstream, a catch-up merge nor the changeset commit the tool makes, a
+/// follow upstream, a catch-up merge, the changeset commit the tool makes nor
+/// a commit of upstream files alone, which an update writes anew, a
 /// sync merge whose record does not show that the tool's rules chose its
 /// target, a sync merge of an upstream with `tags` that names no tag its
 /// newest-release rules admit as a target, or a merge whose tree is not the
@@ -292,6 +295,7 @@ fn shown(at: jiff::Timestamp) -> String {
 pub fn touched_branch(git: &Git, config: &Config, history: &History) -> Result<Option<String>> {
     for (commit, kind) in history.line.iter().zip(&history.kinds) {
         let (parents, path) = match kind {
+            LineCommit::Other if upstream_file::changes_only_files(git, commit)? => continue,
             LineCommit::Other => {
                 return Ok(Some(format!(
                     "its branch holds {}, which is neither a sync merge nor a catch-up merge: a commit someone \
@@ -343,7 +347,14 @@ pub fn touched_branch(git: &Git, config: &Config, history: &History) -> Result<O
         } else {
             "sync merge"
         };
-        match conflicts::by_hand(git, commit, parents, path)? {
+        // In a catch-up merge, the tool resolves the upstream files itself.
+        let resolved = match kind {
+            LineCommit::CatchUp { .. } => {
+                upstream_file::files_at(git, parents.iter().map(String::as_str))?
+            }
+            _ => Vec::new(),
+        };
+        match conflicts::by_hand(git, commit, parents, path, &resolved)? {
             ByHand::Nothing => {}
             ByHand::Resolved(files) => {
                 return Ok(Some(format!(

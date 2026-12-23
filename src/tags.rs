@@ -13,6 +13,7 @@ use anyhow::Result;
 use semver::Version;
 
 use crate::config::Upstream;
+use crate::forge::Failure;
 use crate::git::Git;
 
 /// A `tags` pattern: a glob over tag names, such as `v*`.
@@ -59,10 +60,12 @@ impl TagPattern {
         version_after(tag, &self.prefix)
     }
 
-    /// The version of a tag that names a release: a version without a
-    /// prerelease part or build metadata.
+    /// The version of a tag that matches the pattern and names a release: a
+    /// version without a prerelease part or build metadata.
     pub fn release_version(&self, tag: &str) -> Option<Version> {
-        self.target_version(tag, false)
+        self.matches(tag)
+            .then(|| self.target_version(tag, false))
+            .flatten()
     }
 
     /// The version of a tag an upstream may be taken at: a version without
@@ -128,6 +131,15 @@ impl UpstreamTags {
             )));
         }
         Ok(Ok(Self::parse(&out.stdout)))
+    }
+
+    /// The upstream's tags, as [`list`](Self::list) gives them; an upstream
+    /// that cannot be asked is an error that may pass when it is asked again.
+    pub fn read(git: &Git, up: &Upstream) -> Result<Self> {
+        match Self::list(git, up)? {
+            Ok(tags) => Ok(tags),
+            Err(why) => Err(Failure::unanswered(why).into()),
+        }
     }
 
     /// Reads `git ls-remote --tags` output: the peeled entry (`<name>^{}`)
@@ -220,6 +232,31 @@ impl UpstreamTags {
             }
         }
         Ok(None)
+    }
+
+    /// The newest release `commit` contains, with its version: of the tags
+    /// `pattern` selects, no prerelease among them, the one with the highest
+    /// version whose commit is in the history of `commit`.
+    pub fn newest_in(
+        &self,
+        git: &Git,
+        pattern: &TagPattern,
+        commit: &str,
+    ) -> Result<Option<(Release, Version)>> {
+        Ok(self
+            .release(git, pattern, false, commit)?
+            .and_then(|found| {
+                let version = pattern.release_version(&found.tag)?;
+                Some((found, version))
+            }))
+    }
+
+    /// These tags without the releases of `pattern` above `version`: what the
+    /// upstream had before it tagged those.
+    pub fn without_above(&self, pattern: &TagPattern, version: &Version) -> Self {
+        let mut tags = self.tags.clone();
+        tags.retain(|name, _| pattern.release_version(name).is_none_or(|v| v <= *version));
+        Self { tags }
     }
 
     /// The releases an update could take next, highest version first: those

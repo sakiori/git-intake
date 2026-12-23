@@ -311,18 +311,14 @@ pub fn upstream_release(
 ) -> Result<Option<UpstreamRelease>> {
     let pattern = TagPattern::parse(&settings.tags)
         .map_err(|why| anyhow::anyhow!("release.tags '{}': {why}", settings.tags))?;
-    let Some(found) = tags.release(git, &pattern, false, commit)? else {
-        return Ok(None);
-    };
-    let version = pattern
-        .release_version(&found.tag)
-        .context("an upstream release has a version")?;
-    Ok(Some(UpstreamRelease {
-        upstream: up.name.clone(),
-        tag: found.tag,
-        version,
-        commit: found.commit,
-    }))
+    Ok(tags
+        .newest_in(git, &pattern, commit)?
+        .map(|(found, version)| UpstreamRelease {
+            upstream: up.name.clone(),
+            tag: found.tag,
+            version,
+            commit: found.commit,
+        }))
 }
 
 /// The newest upstream release `commit` contains, which every commit the
@@ -440,10 +436,7 @@ fn recorded_version(source: &Source, tag: &str) -> Result<Option<Version>> {
     let settings = source.settings;
     let pattern = TagPattern::parse(&settings.tags)
         .map_err(|why| anyhow::anyhow!("release.tags '{}': {why}", settings.tags))?;
-    Ok(pattern
-        .matches(tag)
-        .then(|| pattern.release_version(tag))
-        .flatten())
+    Ok(pattern.release_version(tag))
 }
 
 /// The next semver release of a commit, from the releases below it.
@@ -588,10 +581,7 @@ pub fn upstream_tags(git: &Git, up: &Upstream, known: &Known) -> Result<Upstream
     if let Some(tags) = known.tags.get(&up.url) {
         return Ok(tags.clone());
     }
-    match UpstreamTags::list(git, up)? {
-        Ok(tags) => Ok(tags),
-        Err(why) => bail!("{why}"),
-    }
+    UpstreamTags::read(git, up)
 }
 
 /// The last synced commit of each upstream at `tip`, by the upstream's
@@ -630,69 +620,6 @@ pub fn last_synced(
         synced.extend(commit.map(|c| (up.name.clone(), c)));
     }
     Ok(synced)
-}
-
-/// The last synced commit of each upstream at `tip`, as [`last_synced`]
-/// gives it, from the sync records of the local history alone. The records
-/// below the synced commits of a first reading are inherited from an
-/// upstream and left out, and a record counts as this repository's own only
-/// when the configuration committed at its merge names that upstream at the
-/// same URL. An upstream without an own record is fetched, as
-/// [`last_synced`] does, to find the commit its history was adopted from.
-pub fn last_synced_offline(
-    git: &Git,
-    fetches: &mut Fetches,
-    config: &Config,
-    tip: &str,
-) -> Result<Vec<(String, String)>> {
-    let first = sync_record::latest(git, &sync_record::records(git, tip, &[])?)?;
-    let mut targets = Vec::new();
-    for up in &config.upstreams {
-        if let Some(r) = first.get(&up.name)
-            && git.object_exists(&r.target)?
-        {
-            targets.push(r.target.clone());
-        }
-    }
-    let latest = if targets.is_empty() {
-        first
-    } else {
-        sync_record::latest(git, &sync_record::records(git, tip, &targets)?)?
-    };
-    let mut synced = Vec::new();
-    for up in &config.upstreams {
-        let own = match latest.get(&up.name) {
-            Some(r) => made_here(git, &r.commit, up)?.then_some(r),
-            None => None,
-        };
-        let commit = match own {
-            Some(r) => git.object_exists(&r.target)?.then(|| r.target.clone()),
-            None => match fetches.upstream(up)? {
-                Ok(fetched) => drift::adopted_base(git, tip, up, &fetched)?,
-                Err(why) => bail!(
-                    "upstream '{}' has no sync record at {}, and fetching it to find the commit the \
-                     downstream was adopted from failed: {why}",
-                    up.name,
-                    abbrev(tip)
-                ),
-            },
-        };
-        synced.extend(commit.map(|c| (up.name.clone(), c)));
-    }
-    Ok(synced)
-}
-
-/// Whether the configuration committed at `merge` names `up` at its URL,
-/// so that a sync record there is this repository's, not one an upstream's
-/// history brought in.
-fn made_here(git: &Git, merge: &str, up: &Upstream) -> Result<bool> {
-    let Some(text) = git.show_file(merge, config::FILE_NAME)? else {
-        return Ok(false);
-    };
-    Ok(config::parse(&text).is_ok_and(|c| {
-        c.upstream(&up.name)
-            .is_some_and(|u| u.url == up.url && u.branch == up.branch)
-    }))
 }
 
 /// The commits of a [`last_synced`] list.

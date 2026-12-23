@@ -35,6 +35,7 @@ use crate::identity;
 use crate::output::{esay, say};
 use crate::pause::{self, Held, PAUSE_REF, Pause, Recorded, Started, Store, Swap, listed};
 use crate::repo::{Bootstrap, NamedBy, Repo, bullet};
+use crate::upstream_file;
 use crate::upstreams::Fetches;
 
 /// How `land` waits.
@@ -497,7 +498,14 @@ impl Lander<'_> {
             return Ok(None);
         }
         let git = &self.repo.git;
-        if git.is_ancestor(&tip, &head)? {
+        let contained = git.is_ancestor(&tip, &head)?;
+        // An upstream file that is not right would land with the code, so it
+        // is corrected first, which takes a new pipeline as a catch-up does.
+        let outdated = match contained {
+            true => upstream_file::outdated(git, &tip, &head)?,
+            false => None,
+        };
+        if contained && outdated.is_none() {
             match self.forge.merge(self.number, &head)? {
                 Merge::Accepted => {
                     self.accepted = Some(head);
@@ -544,7 +552,10 @@ impl Lander<'_> {
                     named(kind, &mr)
                 );
             }
-            let conflicts = drift::predict_conflicts(git, &tip, &head, None)?;
+            let mut conflicts = drift::predict_conflicts(git, &tip, &head, None)?;
+            // The tool resolves its own files itself.
+            let own = upstream_file::files_at(git, [tip.as_str(), head.as_str()])?;
+            conflicts.retain(|f| !own.contains(f));
             if conflicts.is_empty() {
                 self.start_pause(&mr)?;
             } else {
@@ -558,13 +569,15 @@ impl Lander<'_> {
         if self.lands_meanwhile()? {
             return Ok(None);
         }
-        say!(
-            "'{}' moved to {} past the head {}; catching the {} up",
-            self.config.integration,
-            abbrev(&tip),
-            abbrev(&head),
-            named(kind, &mr)
-        );
+        if !contained {
+            say!(
+                "'{}' moved to {} past the head {}; catching the {} up",
+                self.config.integration,
+                abbrev(&tip),
+                abbrev(&head),
+                named(kind, &mr)
+            );
+        }
         let mut fetches = Fetches::new(self.repo);
         // Read again, as the queue may have landed merge requests meanwhile.
         let now = self

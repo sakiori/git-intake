@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
+use crate::git::Git;
+
 /// File name of the configuration at the repository root.
 pub const FILE_NAME: &str = ".git-intake.toml";
 
@@ -50,9 +52,19 @@ struct RawUpstream {
     /// message of their own.
     max_conflicts: Option<i64>,
     changeset: Option<Vec<String>>,
+    /// Read as a value first so that its problems are named with the
+    /// upstream.
+    record: Option<toml::Value>,
     /// Settings of earlier releases, read only to name what replaces them.
     remote: Option<toml::Value>,
     mirror: Option<toml::Value>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRecord {
+    file: String,
+    releases: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -294,6 +306,20 @@ pub struct Upstream {
     /// this upstream names; empty writes none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changeset: Vec<String>,
+    /// Follow mode: the upstream file, which every update writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<Record>,
+}
+
+/// The `record` of an upstream: the file that says what the code contains of
+/// it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Record {
+    /// Relative to the repository root.
+    pub file: String,
+    /// The pattern of the upstream's release tags: `releases`, or else the
+    /// upstream's own `tags`.
+    pub releases: String,
 }
 
 impl Upstream {
@@ -353,6 +379,12 @@ fn quote_list(items: &[&str]) -> String {
         .map(|i| format!("'{i}'"))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// The configuration committed at `commit`, `None` when it has none. The inner
+/// error is that of one that cannot be read, for the caller to weigh.
+pub fn committed(git: &Git, commit: &str) -> Result<Option<Result<Config>>> {
+    Ok(git.show_file(commit, FILE_NAME)?.map(|text| parse(&text)))
 }
 
 /// Parses and validates configuration text. All problems are reported at once.
@@ -492,6 +524,17 @@ pub fn parse(text: &str) -> Result<Config> {
         if let Some(packages) = &up.changeset {
             check_packages(&label, packages, &mut problems);
         }
+        let record = match up
+            .record
+            .map(|value| parse_record(value, up.mode, up.tags.as_ref()))
+        {
+            None => None,
+            Some(Ok(record)) => Some(record),
+            Some(Err(why)) => {
+                problems.push(format!("{label} record: {why}"));
+                None
+            }
+        };
         upstreams.push(Upstream {
             name: up.name,
             url,
@@ -502,10 +545,12 @@ pub fn parse(text: &str) -> Result<Config> {
             prereleases: up.prereleases.unwrap_or(false),
             max_conflicts,
             changeset: up.changeset.unwrap_or_default(),
+            record,
         });
     }
 
     check_layout(&upstreams, &mut problems);
+    check_files(&upstreams, &mut problems);
     if let Some(publish) = &publish {
         check_replacement(publish, &upstreams, &mut problems);
     }
@@ -634,6 +679,73 @@ fn parse_release(
         labels,
         versioning: versioning?,
     })
+}
+
+/// Reads the `record` of an upstream in `mode`, whose own `tags` stand in for
+/// a missing `releases`, or says why it is refused.
+fn parse_record(
+    value: toml::Value,
+    mode: Mode,
+    tags: Option<&String>,
+) -> std::result::Result<Record, String> {
+    if mode == Mode::Port {
+        return Err(
+            "an upstream in `port` mode is taken commit by commit, so the code contains no release of it; \
+             remove `record`"
+                .to_string(),
+        );
+    }
+    if !value.is_table() {
+        return Err(
+            "expected a table such as `record = { file = \"upstream.toml\", releases = \"v*\" }`"
+                .to_string(),
+        );
+    }
+    let raw: RawRecord = value
+        .try_into()
+        .map_err(|e: toml::de::Error| e.message().to_string())?;
+    let file =
+        normalise_path(&raw.file).map_err(|why| match raw.file.trim().trim_matches('/') {
+            "" => "file: the path is empty; name the file to write".to_string(),
+            file => format!("file '{file}': {why}"),
+        })?;
+    if file == FILE_NAME {
+        return Err(format!(
+            "file: '{file}' is the configuration itself; name another file"
+        ));
+    }
+    let releases = match (raw.releases, tags) {
+        (Some(releases), _) => releases,
+        (None, Some(tags)) => tags.clone(),
+        (None, None) => {
+            return Err(
+                "set `releases` to the glob of the upstream's release tags, such as \"v*\", as the upstream has no \
+                 `tags`"
+                    .to_string(),
+            );
+        }
+    };
+    crate::tags::TagPattern::parse(&releases)
+        .map_err(|why| format!("releases '{releases}': {why}"))?;
+    Ok(Record { file, releases })
+}
+
+/// Refuses two upstreams whose `record` names one file.
+fn check_files(upstreams: &[Upstream], problems: &mut Vec<String>) {
+    for (i, up) in upstreams.iter().enumerate() {
+        let Some(record) = &up.record else { continue };
+        let earlier = upstreams[..i].iter().find(|u| {
+            u.record
+                .as_ref()
+                .is_some_and(|r| r.file.eq_ignore_ascii_case(&record.file))
+        });
+        if let Some(earlier) = earlier {
+            problems.push(format!(
+                "upstream '{}' record: the file '{}' is that of upstream '{}'; name one file for each",
+                up.name, record.file, earlier.name
+            ));
+        }
+    }
 }
 
 /// The rule for a release label, a SemVer prerelease identifier that is not
@@ -1489,6 +1601,72 @@ via = "merge-request"
         ));
         assert!(
             e.contains("release.versioning: 'calendar' is neither \"dated\" nor \"semver\""),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn a_record_names_the_file_and_the_releases_of_its_upstream() {
+        let config = |tags: &str, record: &str| {
+            format!(
+                "integration = \"main\"\npublish = {{ remote = \"origin\" }}\n[[upstream]]\nname = \"a\"\n\
+                 url = \"https://example.com/a.git\"\nbranch = \"main\"\n{tags}record = {record}\n"
+            )
+        };
+        let read = |tags: &str, record: &str| {
+            let record = parse(&config(tags, record)).unwrap().upstreams[0]
+                .record
+                .clone()
+                .unwrap();
+            (record.file, record.releases)
+        };
+        let nightly = "tags = \"v*-nightly.*\"\n";
+        assert_eq!(
+            read(nightly, "{ file = \"/meta/up.toml\", releases = \"v*\" }"),
+            ("meta/up.toml".to_string(), "v*".to_string())
+        );
+        assert_eq!(read("tags = \"v*\"\n", "{ file = \"up.toml\" }").1, "v*");
+        for (tags, record, why) in [
+            ("", "\"up.toml\"", "expected a table such as"),
+            (nightly, "{ releases = \"v*\" }", "record: missing field"),
+            (nightly, "{ file = \"up.toml\", tags = \"v*\" }", "record: "),
+            (nightly, "{ file = \"\" }", "file: the path is empty"),
+            (
+                nightly,
+                "{ file = \"../up.toml\" }",
+                "file '../up.toml': the path may not contain",
+            ),
+            (
+                nightly,
+                "{ file = \".git-intake.toml\" }",
+                "is the configuration itself",
+            ),
+            ("", "{ file = \"up.toml\" }", "record: set `releases`"),
+            (
+                "",
+                "{ file = \"up.toml\", releases = \"refs/tags/v*\" }",
+                "releases 'refs/tags/v*': the pattern matches tag names",
+            ),
+            (
+                "mode = \"port\"\n",
+                "{ file = \"up.toml\", releases = \"v*\" }",
+                "`port` mode",
+            ),
+        ] {
+            let e = err(&config(tags, record));
+            assert!(
+                e.contains("upstream 'a' record: ") && e.contains(why),
+                "{why}: {e}"
+            );
+        }
+        let two = config(
+            "path = \"a\"\n",
+            "{ file = \"up.toml\", releases = \"v*\" }",
+        ) + "[[upstream]]\nname = \"b\"\nurl = \"https://example.com/b.git\"\n\
+              branch = \"main\"\npath = \"b\"\nrecord = { file = \"up.toml\", releases = \"v*\" }\n";
+        let e = err(&two);
+        assert!(
+            e.contains("upstream 'b' record: the file 'up.toml' is that of upstream 'a'"),
             "{e}"
         );
     }

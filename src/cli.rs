@@ -259,6 +259,26 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Write what the code contains of an upstream into the file its `record` names
+    ///
+    /// The upstream file, which `record` of an upstream in the configuration names, says which
+    /// release of that upstream the code contains and up to which commit it was taken. Every update
+    /// writes it, so the command is for a repository that starts to keep one, for a file changed by
+    /// hand, and to record at once a release the upstream tagged on a commit the code already
+    /// contains.
+    ///
+    /// Describes the checked-out commit and writes into the checkout, by the configuration as it
+    /// is there, committed or not; it commits nothing. With `--check` it writes nothing: it
+    /// compares the committed file with the commit it is in, by the committed configuration, and
+    /// exits with status 1 when they do not match. A release the upstream tagged on a contained
+    /// commit since the file was written is named and fails no check, and so is one that the file
+    /// on the integration branch names and whose tag the upstream deleted or moved: the file keeps
+    /// it. Both forms list the upstream's tags and fetch the integration branch.
+    Record {
+        /// Write nothing; exit with status 1 unless the committed file matches the code
+        #[arg(long)]
+        check: bool,
+    },
     /// Fetch every upstream and show its drift, and the update in progress
     ///
     /// A follow upstream with `tags` is compared with its newest release tag instead of its

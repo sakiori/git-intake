@@ -9,7 +9,7 @@ use serde::Serialize;
 use crate::Exit;
 use crate::config::{self, Config};
 use crate::drift;
-use crate::git::Git;
+use crate::git::{Git, split_z};
 use crate::integration_line;
 use crate::output::{Render, emit};
 use crate::repo::Repo;
@@ -134,22 +134,41 @@ pub enum ByHand {
     Nothing,
     /// It needed a resolution in these files.
     Resolved(Vec<String>),
-    /// It merged cleanly, but its tree differs from that merge.
+    /// It needed none, but its tree differs from that merge.
     Changed,
 }
 
 /// What a person did to the merge `commit` of `parents`, recomputed as
 /// `conflicts` recomputes it. The first import of a path upstream counts as
-/// done by the tool.
-pub fn by_hand(git: &Git, commit: &str, parents: &[String], path: Option<&str>) -> Result<ByHand> {
+/// done by the tool, and so does a resolution in `resolved` alone, the files
+/// the tool resolves itself.
+pub fn by_hand(
+    git: &Git,
+    commit: &str,
+    parents: &[String],
+    path: Option<&str>,
+    resolved: &[String],
+) -> Result<ByHand> {
     let Some(merged) = merged(git, parents, path)? else {
         return Ok(ByHand::Nothing);
     };
-    if !merged.conflicts.is_empty() {
+    if merged.conflicts.iter().any(|f| !resolved.contains(f)) {
         return Ok(ByHand::Resolved(merged.conflicts));
     }
-    let tree = git.line(&["rev-parse", &format!("{commit}^{{tree}}")])?;
-    Ok(if tree == merged.tree {
+    let differing = git.run(&[
+        "diff-tree",
+        "-r",
+        "-z",
+        "--no-renames",
+        "--name-only",
+        &merged.tree,
+        &format!("{commit}^{{tree}}"),
+        "--",
+    ])?;
+    let clean = split_z(&differing)
+        .iter()
+        .all(|f| merged.conflicts.contains(f));
+    Ok(if clean {
         ByHand::Nothing
     } else {
         ByHand::Changed

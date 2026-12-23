@@ -184,10 +184,10 @@ impl Repo {
     /// The configuration committed at `rev`, validated, or `None` when
     /// `rev` has none.
     pub fn config_at(&self, rev: &str) -> Result<Option<Config>> {
-        match self.git.show_file(rev, config::FILE_NAME)? {
+        match config::committed(&self.git, rev)? {
             None => Ok(None),
-            Some(text) => {
-                let config = config::parse(&text)?;
+            Some(config) => {
+                let config = config?;
                 let upstreams = crate::identity::Upstreams::new(&self.git, &config.upstreams)?;
                 let which = format!("invalid {} on '{}'", config::FILE_NAME, config.integration);
                 self.refuse_publishing_to_an_upstream(&config.publish.remote, &upstreams, &which)?;
@@ -377,6 +377,11 @@ impl Repo {
     /// The commit at `HEAD` of the worktree the tool was started in.
     pub fn head(&self) -> Option<&str> {
         self.head.as_deref()
+    }
+
+    /// The root of the worktree the tool was started in, if it has one.
+    pub fn toplevel(&self) -> Option<&Path> {
+        self.toplevel.as_deref()
     }
 
     /// The update in progress as the state file holds it, if any: an update

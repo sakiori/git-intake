@@ -585,6 +585,11 @@ pub struct UpdateState {
     /// merged, so that the command it advises writes them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub changesets_due: bool,
+    /// Set at the start of an update whose configuration keeps an upstream
+    /// file and after each of its catch-up merges, and cleared once every such
+    /// file is right; until then the update is not merged either.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub upstream_files_due: bool,
     /// Set once `finish` completed.
     pub finished: bool,
     /// The main worktree as `start` found it. Git cannot locate a main
@@ -601,6 +606,7 @@ impl UpdateState {
         worktree: PathBuf,
         upstreams: Vec<QueuedUpstream>,
     ) -> Self {
+        let upstream_files_due = !crate::upstream_file::files(&config).is_empty();
         Self {
             version: STATE_VERSION,
             release: Some(RELEASE.to_string()),
@@ -616,6 +622,7 @@ impl UpdateState {
             published_head: None,
             catch_ups: Vec::new(),
             changesets_due: false,
+            upstream_files_due,
             finished: false,
             main_worktree: None,
         }
@@ -651,9 +658,9 @@ impl UpdateState {
     }
 
     /// Whether every upstream is merged or carried out and the update's
-    /// changesets are committed.
+    /// changesets and upstream files are committed.
     pub fn all_merged(&self) -> bool {
-        self.unmerged().is_empty() && !self.changesets_due
+        self.unmerged().is_empty() && !self.changesets_due && !self.upstream_files_due
     }
 }
 

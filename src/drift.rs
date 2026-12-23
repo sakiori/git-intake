@@ -3,10 +3,12 @@
 use anyhow::Result;
 use serde::Serialize;
 
-use crate::config::Upstream;
+use crate::config::{Config, Upstream};
+use crate::forge::Failure;
 use crate::git::{Git, abbrev};
 use crate::integration_line;
-use crate::sync_record::Record;
+use crate::sync_record::{self, Record};
+use crate::upstreams::Fetches;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -179,6 +181,51 @@ pub fn adopted_base(
     match &up.path {
         None => git.merge_base(integration_tip, tip),
         Some(path) => newest_path_merge(git, integration_tip, path, tip),
+    }
+}
+
+/// The last synced commit of each upstream at `tip`, by the upstream's name,
+/// as [`last_synced_offline_of`] finds it. An upstream that has none is left
+/// out.
+pub fn last_synced_offline(
+    git: &Git,
+    fetches: &mut Fetches,
+    config: &Config,
+    tip: &str,
+) -> Result<Vec<(String, String)>> {
+    let mut own = sync_record::own(git, config, tip)?;
+    let mut synced = Vec::new();
+    for up in &config.upstreams {
+        let found = last_synced_offline_of(git, fetches, up, own.remove(&up.name), tip)?;
+        synced.extend(found.map(|(commit, _)| (up.name.clone(), commit)));
+    }
+    Ok(synced)
+}
+
+/// The last synced commit of `up` at `tip`, with the tag its sync record
+/// names, from the local history alone: the target of `own`, the
+/// repository's own newest sync record of `up` (see [`sync_record::own`]).
+/// Without one, the upstream is fetched to find the commit the history was
+/// adopted from, which has no recorded tag.
+pub fn last_synced_offline_of(
+    git: &Git,
+    fetches: &mut Fetches,
+    up: &Upstream,
+    own: Option<Record>,
+    tip: &str,
+) -> Result<Option<(String, Option<String>)>> {
+    if let Some(r) = own {
+        return Ok(git.object_exists(&r.target)?.then_some((r.target, r.tag)));
+    }
+    match fetches.upstream(up)? {
+        Ok(fetched) => Ok(adopted_base(git, tip, up, &fetched)?.map(|at| (at, None))),
+        Err(why) => Err(Failure::unanswered(format!(
+            "upstream '{}' has no sync record at {}, and fetching it to find the commit the downstream was \
+             adopted from failed: {why}",
+            up.name,
+            abbrev(tip)
+        ))
+        .into()),
     }
 }
 

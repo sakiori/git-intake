@@ -12,6 +12,7 @@ pub mod land;
 pub mod log;
 pub mod merge_request;
 pub mod port_plan;
+pub mod record;
 pub mod release;
 pub mod replace;
 pub mod report;

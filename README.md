@@ -10,7 +10,7 @@ It covers three cases:
 
 The tool runs the installed `git` for every repository operation. Each repository describes itself in a committed `.git-intake.toml`. Upstreams are fetched by URL; the repository keeps no remote or branch of an upstream. The integration branch is the one on the downstream's publish remote, which every command fetches: the tool never reads, creates or moves a local branch of that name.
 
-**Contents:** [How it differs from other tools](#how-it-differs-from-other-tools) · [Installation](#installation) · [Quickstart](#quickstart) · [Releases](#releases) · [Configuration](#configuration) · [The update cycle](#the-update-cycle) · [The sync record](#the-sync-record) · [Downstream releases](#downstream-releases) · [Commands](#commands) · [Exit status](#exit-status) · [Running in CI](#running-in-ci) · [Monorepo migration](#monorepo-migration) · [Safety properties](#safety-properties) · [License](#license)
+**Contents:** [How it differs from other tools](#how-it-differs-from-other-tools) · [Installation](#installation) · [Quickstart](#quickstart) · [Releases](#releases) · [Configuration](#configuration) · [The update cycle](#the-update-cycle) · [The sync record](#the-sync-record) · [The upstream file](#the-upstream-file) · [Downstream releases](#downstream-releases) · [Commands](#commands) · [Exit status](#exit-status) · [Running in CI](#running-in-ci) · [Monorepo migration](#monorepo-migration) · [Safety properties](#safety-properties) · [License](#license)
 
 ## How it differs from other tools
 
@@ -228,6 +228,7 @@ tags = "v*"                           # optional, follow mode only: take the new
 # prereleases = true                  # optional, with tags: prerelease tags such as v1.2.3-nightly.20260102.8 count as targets
 # max_conflicts = 150                 # optional, with tags: take the newest tag whose merge conflicts in at most this many files
 # changeset = ["@acme/node"]          # optional, with tags: the packages of the changeset an update writes (see Changesets)
+# record = { file = "upstream.toml", releases = "v*" }  # optional, follow mode only: the file every update writes what the code contains of the upstream into (see The upstream file)
 
 [release]                             # optional: make the integration branch releasable (see Downstream releases)
 upstream = "app-a"                    # the follow upstream whose version the releases carry
@@ -244,6 +245,7 @@ The tool refuses a configuration that breaks any of these rules, naming the entr
 - Upstream names are unique, and no two upstreams share URL and branch. A name has only letters, digits, `-`, `_` and `.`, does not start with `-` or `.`, contains no `..`, and does not end with `.` or `.lock`. No two names may differ only in letter case or in which of `-`, `_` and `.` they use, since they name the checks' variables (see [The environment of the checks](#the-environment-of-the-checks)).
 - A path is normalised: no leading or trailing slash, no empty, `.`, `..` or `.git` segment (in any case), and not empty; omit `path` for the root. Paths may not nest. An upstream at the root must be the only upstream. A `port` upstream has no path.
 - `tags` belongs to a `follow` upstream: a glob over tag names (`*`, `?`, `[...]`, matched against the whole name), without `refs/tags/`, such as `v*` or `release-[0-9]*`. `prereleases`, `max_conflicts` and `changeset` need `tags`; `max_conflicts` is a positive number of files; `changeset` is a non-empty list of distinct package names, none empty or holding whitespace, a control character, `"` or `\`.
+- `record` belongs to a `follow` upstream: a table with `file` and, optionally, `releases`. `file` is a path from the repository root, normalised as an upstream's `path` is, other than `.git-intake.toml` and the file of another upstream; an ignore rule does not keep it out of the update. `releases` is a pattern as for `tags`, which stand in for it where it is absent (see *The upstream file*).
 - Each check is a table with exactly `name` and a non-empty `run`. A name has only ASCII letters, digits, `-`, `_` and `.`, does not start with `-` or `.`, and is unique ignoring case; it selects the check for `verify --only` and `--skip` and names it in the output, the merge request's description and its log. The plain string form of earlier releases, `checks = ["pnpm lint"]`, is refused with the table form to write.
 - `[publish]` is required, with `remote`; without it the configuration is refused with the table to add. A downstream without a hosted repository adds a local bare repository as its publish remote, by a path or a `file://` URL. `via` is `push` or `merge-request`; `forge` is `gitlab` or `github`; `api` is an `https` URL with a host and without credentials, query or fragment (see *The forge*); `queue` is an account name of letters, digits, `-`, `_` and `.`, with or without its `@`, in merge-request mode only (see *The merge queue*). `replace_after` is a positive duration of weeks, days, hours and minutes, such as `7d`, `36h`, `2w` or `1d 12h`, a day being 24 hours; it needs merge-request mode and a `follow` upstream with `tags`. Write `[publish]` after the top-level keys, or inline as `publish = { remote = "origin", via = "merge-request" }`; the string form `publish = "origin"` is refused with the form to write.
 - `release` is a table with exactly the keys `upstream`, `tags`, `labels` and `versioning`. `upstream` names an upstream in `follow` mode; `tags` is a pattern as for an upstream's `tags`, and without it the upstream must have one; `labels` is a non-empty list of distinct labels of ASCII letters, digits and `-`, none of digits alone; `versioning` is `dated` or `semver` (see *Downstream releases*).
@@ -334,13 +336,14 @@ No checkout needs to be clean: `start` works in a worktree of its own.
    - a path upstream imported by other means, such as `git subtree add` without `--squash` (no sync record, but a merge on the integration line brought the upstream's history into its path): the same subtree merge, which writes the first sync record. Any other content at the path is refused, a `git subtree add --squash` import included, which `status` shows as `not imported`.
 
    Merges run with `--no-log`, so git configuration cannot push the trailers out of the last paragraph. An upstream counts as merged once its commit carries the sync record, merges the target, and has the path of a path upstream; a hook that rewrote the message stops the tool. After an interruption, `continue` recognises a merge already committed with its record.
-7. Once every queued upstream is merged or carried out, commits the changeset of each follow upstream with `changeset` (see *Changesets*).
+7. Once every queued upstream is merged or carried out, commits the changeset of each follow upstream with `changeset` (see *Changesets*) and the upstream file of each with `record` (see *The upstream file*).
 
 On a conflict the tool stops with exit status 1, naming the upstream, the conflicted files, and the upstreams merged and pending. Only files git's rerere reports as resolved (including those `rerere.autoupdate` staged) are labelled *resolved by a recorded resolution*. Resolve, stage and run `continue`. To leave one upstream for later, `abort` and `start` again with only the others named.
 
 `verify` runs `install` and then every check, in order, through `sh -c` in the update worktree, once every queued upstream is merged or carried out. The checks are those of the configuration the update recorded: at the integration tip at `start`, or at its last catch-up merge. Each command gets the update's variables (see [The environment of the checks](#the-environment-of-the-checks)) and logs to `<git-common-dir>/git-intake/logs/verify/install.log` or `check-<name>.log`. A failed `install` skips the checks. Verification fails when:
 
 - the update branch's `.git-intake.toml` is missing, invalid or names another integration branch (the commands are skipped);
+- with `record`, the upstream file does not match the code (the commands are skipped), or the upstream's tags, which tell, cannot be listed;
 - a command fails or is skipped;
 - the commands change tracked files;
 - the update branch moves while the checks run.
@@ -360,6 +363,7 @@ In push mode, `finish` checks before it pushes anything (for merge-request mode 
 - every upstream is merged or its plan carried out;
 - the worktree head is the verified commit, or a catch-up merge the tool made, which `finish` verifies itself by running every check; a commit added after `verify` needs a new `verify`, and a head with only a partial run is refused, naming the checks left out;
 - the base is still the integration tip; otherwise `finish` catches up first (see *Catching up with a moved integration branch*);
+- with `record`, the upstream file is still what it must be; otherwise `finish` commits the right one and verifies again (see *The upstream file*);
 - the verified commit contains the base, every merged target, and every copy and journal commit of a port, so the integration branch only fast-forwards.
 
 `finish` fetches the integration tip, refusing with git's reason when it cannot. When the tip already contains the verified commit, it pushes nothing and completes the update. Otherwise, in push mode (`via = "push"`, the default), it pushes exactly the verified commit, `<commit>:refs/heads/<integration>`, without force, and moves no local branch. It then removes the worktree, the update branch, the plan, the update's references, its logs and the state.
@@ -387,7 +391,7 @@ A catch-up refuses, merging and pushing nothing, a tip that would change what th
 - a tip that does not contain the base: the integration branch was rewritten;
 - a commit that carries a sync record or a copy of an upstream the update takes in, as when another clone took that upstream in; a sync record counts only on a merge whose second parent is its target;
 - a change of the journal of a port upstream the update takes;
-- a change of `.git-intake.toml` to the integration branch, the publication setting or an upstream, which the update fixed at `start`; the install command and checks may change.
+- a change of `.git-intake.toml` to the integration branch, the publication setting or an upstream, which the update fixed at `start`; the install command, the checks and an upstream's `record` may change.
 
 `abort` works in a catch-up step as in any other.
 
@@ -717,7 +721,7 @@ The guarantee is the forge's, with its limit: whoever may bypass its rules can m
 
 #### Title and description
 
-The title names the updated upstreams. The description lists each follow upstream's merged range with the tag of its target and, with `changeset`, the changeset and its bump or why the update writes none, and each port upstream's taken, skipped and present commits, and asks to merge without squashing or rebasing and to keep the merge request current with `git intake sync`. When the update changes the forge's CI definition (the project's CI configuration file on GitLab, `.github/workflows/` on GitHub) or the install command or checks, `finish` and `sync` name the changes in their output and the description: each check added, removed or changed by name, or that only the order changed; a renamed check counts as removed and added. When `.git-intake.toml` differs between base and head and either side cannot be read, the install command and checks are named as changed, without names.
+The title names the updated upstreams. The description lists each follow upstream's merged range with the tag of its target and, with `changeset`, the changeset and its bump or why the update writes none, with `record`, what the upstream file says, and each port upstream's taken, skipped and present commits, and asks to merge without squashing or rebasing and to keep the merge request current with `git intake sync`. When the update changes the forge's CI definition (the project's CI configuration file on GitLab, `.github/workflows/` on GitHub) or the install command or checks, `finish` and `sync` name the changes in their output and the description: each check added, removed or changed by name, or that only the order changed; a renamed check counts as removed and added. When `.git-intake.toml` differs between base and head and either side cannot be read, the install command and checks are named as changed, without names.
 
 Every push of the update rewrites the title and description, and on GitLab asks again for squashing off. The description ends with a block that renders as nothing and records each follow target:
 
@@ -751,7 +755,7 @@ In **merge-request mode** `sync` runs no install command and no check: the merge
 - **A rewritten merge request**, whose head lacks the sync record of a follow target its description records, as the forge's rebase button leaves it, or without readable targets carries no update, is refused and named, with the advice that `abort --merge-request` declines its targets and `start` and `finish` publish them again. A person force-pushing their own fix keeps the sync merges and rewrites nothing.
 - **Replacing an untouched merge request.** With `replace_after`, `sync` plans an update from the integration tip as for a new update, `prereleases` and `max_conflicts` included. It replaces the open, unrewritten merge request when that plan takes a newer release (a target of an upstream with `tags` the head lacks), leaves no follow upstream out, takes every follow upstream the merge request takes, and the merge request is untouched and was opened at least `replace_after` ago. Releases published meanwhile collapse into one replacement; an upstream without `tags` never triggers one and is taken at its fetched tip.
 
-  Untouched means: every commit on the head's update line is a sync merge of a follow upstream, a catch-up merge, or a commit with the `Intake-Changeset` trailer that changes nothing but that upstream's changeset file for the release the update takes (see *Changesets*), so a person's edit of the file in a commit of their own keeps the merge request, while an amend of the tool's commit that changes only the file's text does not; every sync merge records in `Intake-Chosen` that the tool chose its target (see *The sync record*), and for an upstream with `tags` names a tag the newest-release rules admit; every merge's tree is the clean merge of its parents, as `git intake conflicts` recomputes it; and the forge shows no approval (GitLab) or review (GitHub), no requested reviewer or team, no comment but system notes, no reaction on the merge request, no assignee, no draft flag, no automatic merge and, on GitLab, no `merge_after`. Anything a person did keeps the merge request, a pushed fix, an update-button merge, a resolved or amended merge, a revision chosen with `start`, a merge by an earlier release, a review request or any comment, a pause note included, and so does whatever the token cannot read, a plan that would move an upstream of the merge request back, and a merge request GitLab reports `locked`. Checks that ask nothing of the forge come first, then the conflict predictions, then the activity reads; while a pause of the merge queue is recorded, or its record cannot be read, the merge request is kept without reading its activity.
+  Untouched means: every commit on the head's update line is a sync merge of a follow upstream, a catch-up merge, a commit that changes nothing but upstream files, which an update writes anew whoever changed them, or a commit with the `Intake-Changeset` trailer that changes nothing but that upstream's changeset file for the release the update takes (see *Changesets*), so a person's edit of the changeset in a commit of their own keeps the merge request, while an amend of the tool's commit that changes only the file's text does not; every sync merge records in `Intake-Chosen` that the tool chose its target (see *The sync record*), and for an upstream with `tags` names a tag the newest-release rules admit; every merge's tree is the clean merge of its parents, as `git intake conflicts` recomputes it, where a catch-up merge may resolve a conflict in the upstream file; and the forge shows no approval (GitLab) or review (GitHub), no requested reviewer or team, no comment but system notes, no reaction on the merge request, no assignee, no draft flag, no automatic merge and, on GitLab, no `merge_after`. Anything a person did keeps the merge request, a pushed fix, an update-button merge, a resolved or amended merge, a revision chosen with `start`, a merge by an earlier release, a review request or any comment, a pause note included, and so does whatever the token cannot read, a plan that would move an upstream of the merge request back, and a merge request GitLab reports `locked`. Checks that ask nothing of the forge come first, then the conflict predictions, then the activity reads; while a pause of the merge queue is recorded, or its record cannot be read, the merge request is kept without reading its activity.
 
   The replacement is merged locally without the install command or checks, and the merge settings are required as for `finish`. Just before closing, `sync` reads the activity, then the integration branch, the merge request's branch and the pause record in one listing, and last the merge request's state, head, draft flag, assignees, reviewers, automatic merge and schedule: merged, closed, being merged, touched or paused meanwhile ends the run with status 0, any other change with status 2. It closes the merge request with its new description in one request (see *Title and description*): one the forge reports merged, as a queue may do in the same instant, gets its description back and ends with 0; one still open gets it back and ends with 2; one closed with the old description gets the new one in a second request, retried in place, and ends with 2 naming the merge request when that fails. It then deletes the branch under a lease on the head read and publishes the new update from `git-intake/update` as a new merge request.
 
@@ -932,11 +936,74 @@ tag=$(git intake status --json | jq -r '.upstreams[] | select(.name == "upstream
 
 A sync record counts only on a merge commit whose second parent is its target, so trailers a squash commit copies do not count.
 
-A port's journal commit is titled `sync(<name>): record <n> port decisions` or `sync(<name>): start the port journal at <commit>`, and a changeset commit `sync(<name>): add the changeset of <name> <version>` (see *Changesets*).
+A port's journal commit is titled `sync(<name>): record <n> port decisions` or `sync(<name>): start the port journal at <commit>`, a changeset commit `sync(<name>): add the changeset of <name> <version>` (see *Changesets*), and a commit of the upstream file `sync(<name>): record <name> <version> …` (see *The upstream file*).
 
 The tool reads its history along the **integration line**: the first-parent line of the integration branch, where each merge is followed by the commits its second parent brought in along that parent's first-parent line (`git rev-list --first-parent <merge>^1..<merge>^2`). So the tool's merges count whether an update was pushed, merged by fast-forward, or merged with a merge commit. A catch-up merge among those commits is followed in turn along its second parent, at any depth, down to what the first-parent merge's first parent contains, so an update that caught up counts as if merged straight in. The `Intake-Catch-Up` trailer is as trustworthy as the sync records beside it: both are trailers the tool writes in history it does not police. Any other merge counts at that one level only, and a sync merge brings in nothing of its own.
 
 A follow upstream's **last synced commit** is the target of its newest sync record on the integration line that no other of its records' targets contains, so an older record merged later never moves it back; it is stored nowhere else. Without a record it comes from the history, from the integration branch and that upstream's branch alone: for a root upstream the newest upstream commit the integration branch contains; for a path upstream the second parent of the newest merge on the integration line whose second parent belongs to the upstream's branch and which changes its path, as `git subtree add` or `pull` leaves, so a shared template does not count, and the import still counts after another upstream merges this one's history. `status` says so, and `status --json` marks the source `history` instead of `record`; the first update writes a record. Records inside a configured upstream's fetched branch, as a stacked branch inherits, are not this repository's and are skipped. When the upstream's branch no longer contains its last synced commit, it was rewritten: `status` reports it and `start` refuses it unless `--rewritten` accepts it (see *Taking a rewritten upstream*). The target of that merge is then the last synced commit: its record is the newest, and no other record's target contains it.
+
+## The upstream file
+
+The upstream file is a file in the repository that says what the code contains of an upstream: its newest release, and how far beyond that the code was taken. A release tool reads it to compute the version of a build without asking the upstream. [cutwater](https://gitlab.com/sakiori-oss/cutwater#channels) takes the **base** of a channel's versions from it: the version of that release with the patch number raised by one, so builds of code that contains 0.11.0 are prereleases of 0.11.1. `record` of a `follow` upstream names the file, and without `record` there is none:
+
+```toml
+[[upstream]]
+name = "app"
+url = "https://example.com/app.git"
+branch = "main"
+tags = "v*-nightly.*"
+prereleases = true
+record = { file = ".cutwater/upstream.toml", releases = "v*" }
+```
+
+`releases` is the glob of the upstream's release tags, and the upstream's own `tags` where it is absent. A release is a tag that matches it and is a semantic version without prerelease or build metadata once the literal prefix and one `v` or `V` are removed. Several upstreams may each have a file. For the upstream above it reads:
+
+```toml
+# What the code contains of app, kept by git intake: every update writes this file
+# anew, and so does `git intake record`.
+name = "app"
+
+# The newest release of app that the code contains.
+[release]
+version = "0.11.0"
+tag = "v0.11.0"
+commit = "5f2c8e0b7d9a41c36e8f0a2b4d6c8e1f3a5b7c9d"
+
+# How far the code was taken from app, beyond that release.
+[taken]
+commit = "0c4e6a8b2d1f3a5c7e9b0d2f4a6c8e1b3d5f7a90"
+tag = "v0.11.1-nightly.20261101.7"
+```
+
+`[taken]` is the upstream's last synced commit, with the tag its sync record names (see *The sync record*); it is absent when the release contains that commit.
+
+**To start**, set `record`, run `git intake record`, which writes the file into the checkout for the commit that is checked out, and commit the setting and the file together. From then on every update brings the file along: `start`, `continue` and `sync` commit it on top of the update's merges, before the checks run, and a catch-up merge is followed by another commit where the file no longer fits. The file is generated: an update that changes it drops comments and keys added by hand, and one that says the right thing already is left as it is. A `.gitignore` rule that covers the file does not keep an update from committing it, as the setting names it; `git intake record` says when a commit by hand needs `git add --force`.
+
+An open update follows the integration branch: it gets the file when it catches up with a tip that sets `record`, and loses it with one that dropped the setting and the file. A catch-up merge that conflicts in this file alone stops nobody.
+
+**What the file must name** is the higher of two releases: the newest one the upstream's tags show now whose commit the code contains, and the one the file on the integration branch names, where the integration branch contains its commit. Only what has landed is trusted, as builds with its base may be installed, and those never go back to a lower version. A file that has not landed is compared with the upstream's tags each time, whoever committed it, the tool included. Which files there are, and by which tags, is the setting of the commit that lands, so a branch that sets or changes `record` is held to its own.
+
+**`land` and `finish` let nothing else land.** Just before an update lands, `land` compares the file at the head of the merge request, and `finish` in push mode the one it pushes; `sync` compares that of an open merge request in each run. Where the file is not what it must be, as after someone edited it on the branch or after the upstream withdrew a tag, they commit the right one, which the pipeline or the checks then verify. A file whose only release was withdrawn before it landed is removed. When the tags cannot be listed, the command tries again, as it does for the integration branch, and then stops. All three stop at a branch that drops `record` and leaves the file, which nothing would compare any more: remove the file with the setting.
+
+Land updates with `git intake land`, not with the forge's merge button. The button merges what the last pipeline passed: a tag the upstream withdrew after that pipeline lands with the file that names it, and the file keeps that release from then on.
+
+**To check** any other change, run `git intake record --check` in the pipeline of every merge request, with the full history (`GIT_DEPTH: 0`). It compares the committed file with the commit it is in and exits 1 when they do not match: the file is missing, names another release than it must, or another commit than the last one taken. `verify` makes the same comparison and fails with it. Both list the upstream's tags, and `record` also fetches the integration branch from the publish remote, to see what has landed.
+
+**What the upstream does to its tags** never lowers a release that has landed:
+
+- It tags a release on a commit the code already contains, for example when it promotes a nightly build. The file then names the release before it until the next update writes it again. `--check` names the new release and passes; `git intake record` records it sooner, as a change to land like any other.
+- It deletes or moves the tag of a release that the file on the integration branch names. The file keeps the release, and `--check`, `record` and the updates say that the tag is gone or where it is now; no pipeline fails. A release that only an open update names goes with its tag: `--check` fails there until `sync` or `land` has corrected the file.
+
+**A file lowered by hand** fails `--check` when it names a release below the one on the integration branch. One lowered only below what the update brings, to a release no lower than the one on the integration branch, passes: it reads like a file written before the upstream tagged the newer release, and `--check` names that release. It takes no version back, as the integration branch never named a higher one. `sync` and `land` correct it while the merge request is open; once it has landed, the next update does, which starts when the upstream has new commits, or `git intake record` sooner.
+
+**To lower a wrong release on the integration branch**, make sure first that nothing was built from it: installed builds with its base would not take a lower version. When the integration branch does not contain the commit the file names, `git intake record` writes the right file, which lands like any other change. When it does, the release counts as landed: `record` writes it again, and `--check` fails a branch that lowers it. Once the upstream no longer has the tag, two ways are left:
+
+- Push the right file straight to the integration branch, without a merge request. It is the last right one from the history (`git show <commit>:<file>`), or the present one with `[release]` corrected by hand. Then run `git intake record`, which brings `[taken]` up to date, and land what it changes.
+- Without the right to push there, land two merge requests. The first removes `record` and the file, together with the pipeline's `git intake record --check`, which exits 2 when no upstream sets `record`. The second sets `record` again, with the file `git intake record` then writes from the upstream's tags, and restores the check.
+
+**A file on the integration branch that cannot be read**, for example because of a key added by hand, stops `start`, `sync`, `land`, `finish`, `verify` and both forms of `record` with a message that names it: what it named may be installed, and without it an update could lower the version. `--check` therefore fails a merge request that corrects it, too; put it right in one of the same two ways. The second way knows only the upstream's tags, so when the upstream has withdrawn the tag of a release that builds were made from, use the first.
+
+**After a revert of an update**, `--check` fails until `git intake record` has restored the file: it goes on naming the release the reverted update brought. The history still contains it, so later updates do not bring it again, and builds with its base are out, which builds with a lower one would fall behind.
 
 ## Downstream releases
 
@@ -949,10 +1016,10 @@ git intake versions the downstream's releases by one of two schemes, which `vers
 
 ```toml
 [release]
-upstream = "app"         # the follow upstream whose version the releases carry
-tags = "v*"              # optional: the glob of its release tags; default: the upstream's own `tags`
-labels = ["custom"]      # optional, default ["custom"]: the label of new dated releases, then labels earlier releases took
-versioning = "dated"     # optional, default "dated": "dated" or "semver"
+upstream = "app"       # the follow upstream whose version the releases carry
+tags = "v*"            # optional: the glob of its release tags; default: the upstream's own `tags`
+labels = ["custom"]    # optional, default ["custom"]: the label of new dated releases, then labels earlier releases took
+versioning = "dated"   # optional, default "dated": "dated" or "semver"
 ```
 
 `tags` under `[release]` is separate from the upstream's own `tags`, so updates may keep taking the branch tip. A release of the upstream is a tag of its repository that matches the pattern and is a semantic version without prerelease or build metadata once the literal prefix and one `v` or `V` are removed: `expo-device-hub@0.19.1` is 0.19.1 under `expo-device-hub@*`, and builds such as `v0.1.7-nightly.20261031.3991` never count. Tags are listed from the URL, never fetched.
@@ -1139,6 +1206,7 @@ With `[release]`, `status` shows the release state as `release next` does.
 | `env [COMMIT] [--dotenv \| --json] [-- COMMAND...]` | Prints the variables `verify` gives the checks for a commit, read from history, or runs a command with them (see *The update variables outside verify*). |
 | `conflicts [--since COMMIT] [--path GLOB]... [--json]` | Lists the files that conflicted in the sync and catch-up merges on the integration line, recomputed from their parents (see *Conflicts resolved by updates*). |
 | `delta [COMMIT]` | Shows, as a `git range-diff`, how the update a commit carries changed the downstream's delta over its upstream (see *What an update changed in the delta*). |
+| `record [--check]` | Writes the upstream file of the checked-out commit into the checkout, or checks the committed one (see *The upstream file*). |
 | `status [--check] [--json]` | Shows the configuration, every upstream's state, the merge request and the update in progress (see [status](#status)). |
 | `report [--json]` | Summarises the update in progress, or the last one (see [report](#report)). |
 | `log [UPSTREAM...] [--json]` | Lists, oldest first, a follow upstream's commits the integration branch lacks (up to the newest release with `tags`), or a port upstream's pending commits. |
@@ -1397,7 +1465,7 @@ The tool does not hide its token variables from the checks, which would not prot
 - The forge's token is read from the environment only, sent only to the API of the publish remote's own host, and never printed or stored; the publication setting is read from the integration tip, never from an update's head. The release commands only read the forge, except the tag `release tag` creates.
 - The tool never adds or changes a git remote, and never fetches an upstream through one.
 - A rewritten upstream is detected from the sync record or the port journal and copies, and is not taken unless its owner accepts the rewrite for one update with `start --rewritten`.
-- The configuration and a port's journal are read at the publish remote's integration tip, never from a local branch, a working copy or the tree being taken in.
+- The configuration and a port's journal are read at the publish remote's integration tip, never from a local branch, a working copy or the tree being taken in. Only `record` of an upstream counts as the commit that lands sets it (see *The upstream file*), and the command `record`, which publishes nothing, reads the configuration of the commit or checkout it describes.
 
 ## License
 

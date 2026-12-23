@@ -27,6 +27,7 @@ mod sync_record;
 mod tags;
 mod target;
 mod update_line;
+mod upstream_file;
 mod upstreams;
 
 use std::process::ExitCode;
@@ -68,6 +69,7 @@ fn run(command: Command) -> anyhow::Result<Exit> {
         Command::Abort { merge_request } => commands::update::abort(&repo, merge_request),
         Command::Verify { only, skip } => commands::verify::run(&repo, &only, &skip),
         Command::Finish => commands::finish::run(&repo),
+        Command::Record { check } => commands::record::run(&repo, check),
         Command::Sync => commands::sync::run(&repo),
         Command::Land {
             resume,

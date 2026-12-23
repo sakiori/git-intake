@@ -48,6 +48,7 @@ use crate::state::{
 use crate::sync_record;
 use crate::tags::UpstreamTags;
 use crate::update_line::{self, History};
+use crate::upstream_file;
 use crate::upstreams::{self, Fetches};
 
 /// How many times `sync` is run in all when it fails on what may pass: a 5xx,
@@ -675,7 +676,20 @@ pub fn sync_open(
         }
         planned = Some(plan);
     }
-    let waits = git.is_ancestor(tip, &head)?;
+    let contained = git.is_ancestor(tip, &head)?;
+    // A head whose upstream file is not right would land it so.
+    let outdated = match contained {
+        true => upstream_file::outdated(git, tip, &head)?,
+        false => None,
+    };
+    if let Some(why) = &outdated {
+        say!(
+            "the {} at {} cannot land as it is: {why}. Bringing the upstream file up to date",
+            named(kind, &open),
+            abbrev(&head)
+        );
+    }
+    let waits = contained && outdated.is_none();
     if waits {
         say!(
             "the update waits for the {} at {}, which contains '{}' at {}; nothing changed",
@@ -920,6 +934,7 @@ fn carry_and_publish(
                 return Ok(exit);
             }
         }
+        upstream_file::write(repo, &mut state)?;
         let published_head = require_publishable(&state)?;
         let publication = Publication {
             forge,

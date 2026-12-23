@@ -25,6 +25,7 @@ use crate::state::{
 use crate::sync_record::{self, Chosen, Record};
 use crate::tags::{self, TagPattern, UpstreamTags};
 use crate::target;
+use crate::upstream_file;
 use crate::upstreams::{self, Fetches};
 
 /// `start`: fetches the selected upstreams and queues each one with work to
@@ -206,6 +207,7 @@ pub fn begin(
     queue: Vec<QueuedUpstream>,
 ) -> Result<UpdateState> {
     let git = &repo.git;
+    upstream_file::require_readable(git, base)?;
     repo.exclude_update_worktree()?;
     git.run(&["config", "rerere.enabled", "true"])?;
     fs::create_dir_all(&repo.paths.root)
@@ -688,7 +690,8 @@ pub enum OnConflict {
 }
 
 /// Takes in every pending upstream in order, stopping at the first conflict
-/// or at a plan to edit, and then commits the update's changesets.
+/// or at a plan to edit, and then commits the update's changesets and upstream
+/// files.
 pub fn advance(repo: &Repo, state: &mut UpdateState, on_conflict: OnConflict) -> Result<Advanced> {
     for i in 0..state.upstreams.len() {
         let stopped = match (state.upstreams[i].step, &state.upstreams[i].work) {
@@ -714,6 +717,7 @@ pub fn advance(repo: &Repo, state: &mut UpdateState, on_conflict: OnConflict) ->
         state.changesets_due = false;
         repo.save_state(state)?;
     }
+    upstream_file::write(repo, state)?;
     Ok(Advanced::Merged)
 }
 
@@ -1488,7 +1492,10 @@ pub fn step_name(state: &UpdateState, wt: &Git) -> Result<&'static str> {
             "catch_up"
         });
     }
-    if head(wt)?.is_some_and(|h| catch_up::unverified_head(state, &h)) {
+    if !state.upstream_files_due
+        && let Some(h) = head(wt)?
+        && catch_up::unverified_head(wt, state, &h)?
+    {
         return Ok("catch_up");
     }
     if state

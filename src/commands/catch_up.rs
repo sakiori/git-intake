@@ -25,13 +25,14 @@ use crate::Exit;
 use crate::commands::update::{
     label_conflicts, print_conflicted_files, rerere_resolved, save_merge_output, settle,
 };
-use crate::config::{self, Config};
+use crate::config::{self, Config, Upstream};
 use crate::git::{Git, abbrev, branch_ref};
 use crate::output::say;
 use crate::port;
 use crate::repo::{Repo, bullet};
 use crate::state::{CatchUp, CatchUpStep, UPDATE_BRANCH, UpdateState};
 use crate::sync_record;
+use crate::upstream_file;
 
 /// Where a catch-up merge's output is kept, beside the upstreams' merges'.
 fn output_path(repo: &Repo) -> std::path::PathBuf {
@@ -67,8 +68,8 @@ impl Advice<'_> {
 
 /// Refuses, naming what to do instead, when the update cannot take the
 /// integration tip `tip` in by a catch-up merge: `tip` does not contain the
-/// base, so the publish remote's integration branch was rewritten, or the
-/// commits it adds change what the update means.
+/// base, so the publish remote's integration branch was rewritten, the commits
+/// it adds change what the update means, or its upstream file cannot be read.
 pub fn require_possible(repo: &Repo, state: &UpdateState, tip: &str, advice: Advice) -> Result<()> {
     let git = &repo.git;
     let integration = &state.config.integration;
@@ -112,11 +113,12 @@ pub fn require_possible(repo: &Repo, state: &UpdateState, tip: &str, advice: Adv
             bullet(&problems)
         );
     }
-    Ok(())
+    upstream_file::require_readable(git, tip)
 }
 
 /// How the configuration at `tip` differs from the update's in anything but
-/// its install command and checks, which the integration branch may change.
+/// its install command, its checks and the `record` of an upstream, which the
+/// integration branch may change.
 fn configuration_changes(git: &Git, ours: &Config, tip: &str) -> Result<Vec<String>> {
     let file = config::FILE_NAME;
     let Some(text) = git.show_file(tip, file)? else {
@@ -136,10 +138,16 @@ fn configuration_changes(git: &Git, ours: &Config, tip: &str) -> Result<Vec<Stri
     if theirs.publish != ours.publish {
         changes.push(format!("the publication setting in {file} changed"));
     }
+    let without_record = |up: &Upstream| Upstream {
+        record: None,
+        ..up.clone()
+    };
     for up in &ours.upstreams {
         match theirs.upstream(&up.name) {
             None => changes.push(format!("upstream '{}' was removed from {file}", up.name)),
-            Some(t) if t != up => changes.push(format!("upstream '{}' changed in {file}", up.name)),
+            Some(t) if without_record(t) != without_record(up) => {
+                changes.push(format!("upstream '{}' changed in {file}", up.name))
+            }
             Some(_) => {}
         }
     }
@@ -246,6 +254,17 @@ fn merge(repo: &Repo, state: &mut UpdateState) -> Result<Option<Exit>> {
         )));
     }
     let output = format!("{}{}", out.stdout, out.stderr);
+    // The upstream files are the tool's own: a conflict in them stops nobody.
+    let own = upstream_file::files_at(&repo.git, [c.tip.as_str(), c.head_before.as_str()])?;
+    upstream_file::resolve(&wt, &own)?;
+    // A resolution rerere staged itself still waits for a person's look.
+    let replayed = rerere_resolved(&output).iter().any(|f| !own.contains(f));
+    if wt.unmerged_files()?.is_empty() && !replayed {
+        wt.run(&["commit", "--quiet", "--no-edit", "-m", &msg])?;
+        let merge = wt.line(&["rev-parse", "HEAD"])?;
+        conclude_at(repo, state, &merge, &merge)?;
+        return Ok(None);
+    }
     stop_on_conflict(repo, state, &output).map(Some)
 }
 
@@ -453,7 +472,8 @@ fn merge_below(repo: &Repo, integration: &str, c: &CatchUp, head: &str) -> Resul
 /// catch-up started from, attaches the update worktree to it, and records
 /// the merge: the base becomes the tip caught up with, the update is
 /// unverified, and its install command and checks are read from the
-/// configuration at the merge.
+/// configuration at the merge. Then commits the upstream files, which the
+/// merge may have left wrong.
 fn conclude_at(repo: &Repo, state: &mut UpdateState, merge: &str, head: &str) -> Result<()> {
     let c = current(state)?.clone();
     let integration = state.config.integration.clone();
@@ -501,6 +521,7 @@ fn conclude_at(repo: &Repo, state: &mut UpdateState, merge: &str, head: &str) ->
     done.step = CatchUpStep::Merged;
     state.base = c.tip.clone();
     state.verification = None;
+    state.upstream_files_due = upstream_file::due_at(&repo.git, merge)?;
     repo.drop_partial_run(state)?;
     repo.save_state(state)?;
     say!(
@@ -508,15 +529,24 @@ fn conclude_at(repo: &Repo, state: &mut UpdateState, merge: &str, head: &str) ->
         abbrev(&c.tip),
         abbrev(merge)
     );
-    Ok(())
+    upstream_file::write(repo, state)
 }
 
 /// Whether `head` is the update's last catch-up merge, with nothing
-/// committed on top, and not verified yet.
-pub fn unverified_head(state: &UpdateState, head: &str) -> bool {
-    state
-        .catch_ups
-        .last()
-        .is_some_and(|c| c.step == CatchUpStep::Merged && c.merge_commit.as_deref() == Some(head))
-        && !state.verified_at(head)
+/// committed on top but the upstream files, and not verified yet.
+pub fn unverified_head(git: &Git, state: &UpdateState, head: &str) -> Result<bool> {
+    let Some(c) = state.catch_ups.last() else {
+        return Ok(false);
+    };
+    if c.step != CatchUpStep::Merged || state.verified_at(head) {
+        return Ok(false);
+    }
+    let mut below = head.to_string();
+    while c.merge_commit.as_ref() != Some(&below) {
+        if !upstream_file::changes_only_files(git, &below)? {
+            return Ok(false);
+        }
+        below = git.line(&["rev-parse", &format!("{below}^")])?;
+    }
+    Ok(true)
 }

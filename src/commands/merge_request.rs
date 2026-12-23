@@ -30,6 +30,7 @@ use crate::state::{
 };
 use crate::sync_record;
 use crate::update_line::{self, History};
+use crate::upstream_file;
 use crate::upstreams::{self, Fetches};
 
 /// The prefix of the branches an earlier release published updates on, as
@@ -618,7 +619,8 @@ fn follow_targets(state: &UpdateState) -> Targets {
 
 /// One line per upstream for the description: a follow upstream's merged
 /// range with its target's tag and, when it has `changeset`, the changeset
-/// the update head `head` carries or why the update writes none; a port
+/// the update head `head` carries or why the update writes none, and, when it
+/// has `record`, what its upstream file there says; a port
 /// upstream's taken commits and decisions.
 fn upstream_lines(git: &Git, state: &UpdateState, head: &str) -> Result<Vec<String>> {
     let changesets = crate::changeset::planned(git, state)?;
@@ -679,8 +681,12 @@ fn upstream_lines(git: &Git, state: &UpdateState, head: &str) -> Result<Vec<Stri
                     Some((_, Err(why))) => format!("; no changeset: {why}"),
                     None => String::new(),
                 };
+                let record = match upstream_file::said_at(git, head, &q.name)? {
+                    Some(said) => format!("; records {} {said}", q.name),
+                    None => String::new(),
+                };
                 lines.push(format!(
-                    "`{}` from {source}: {range} ({} commit{}{tag}){rewrite}{changeset}",
+                    "`{}` from {source}: {range} ({} commit{}{tag}){rewrite}{changeset}{record}",
                     q.name,
                     f.commits,
                     plural(f.commits)
@@ -844,16 +850,25 @@ pub fn classify(
     {
         return Ok(Branch::Contained);
     }
-    // Below its catch-up merges, the branch holds what it caught up.
+    // Below its catch-up merges and the commits of upstream files alone, the
+    // branch holds what it caught up.
     let mut below = at.to_string();
-    while sync_record::catch_up_of(git, &below)?.is_some() {
-        match sync_record::parents_of(git, &below)?.get(1) {
+    loop {
+        if git.is_ancestor(&below, tip)? || ended.iter().any(|m| m.head == below) {
+            return Ok(Branch::Leftover);
+        }
+        let parents = sync_record::parents_of(git, &below)?;
+        let next = if sync_record::catch_up_of(git, &below)?.is_some() {
+            parents.get(1)
+        } else if upstream_file::changes_only_files(git, &below)? {
+            parents.first()
+        } else {
+            None
+        };
+        match next {
             Some(p) => below = p.clone(),
             None => break,
         }
-    }
-    if git.is_ancestor(&below, tip)? || ended.iter().any(|m| m.head == below) {
-        return Ok(Branch::Leftover);
     }
     let base = git.merge_base(at, tip)?.unwrap_or_else(|| tip.to_string());
     let history = update_line::describe(git, config, at, &base)?;
@@ -1340,6 +1355,7 @@ pub fn require_publishable(state: &UpdateState) -> Result<String> {
         );
     }
     crate::changeset::require_written(state)?;
+    upstream_file::require_written(state)?;
     let wt = Git::worktree(&state.worktree);
     if wt.merge_in_progress()? || !wt.tracked_changes()?.is_empty() {
         bail!(

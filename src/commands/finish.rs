@@ -15,14 +15,17 @@ use anyhow::{Result, bail};
 
 use crate::Exit;
 use crate::commands::merge_request::Announced;
+use crate::commands::sync::{ATTEMPTS, retry_gap};
 use crate::commands::update::require_worktree;
 use crate::commands::{catch_up, merge_request, verify};
 use crate::config::{PublishVia, Upstream};
+use crate::forge::patiently;
 use crate::git::{Git, abbrev, branch_ref};
 use crate::identity;
 use crate::output::say;
 use crate::repo::{Bootstrap, NamedBy, Repo, bullet};
 use crate::state::{self, Stored, UpdateState, Work};
+use crate::upstream_file;
 use crate::upstreams;
 
 pub fn run(repo: &Repo) -> Result<Exit> {
@@ -63,8 +66,16 @@ fn by_push(repo: &Repo, mut state: UpdateState, announced: &mut Announced) -> Re
     let tip = repo.integration_tip(&from)?;
     let recheck = |repo: &Repo, state: &mut UpdateState| -> Result<Option<String>> {
         let now = repo.integration_tip(&from)?;
-        Ok((now != state.base)
-            .then(|| format!("'{remote}/{integration}' moved to {}", abbrev(&now))))
+        if now != state.base {
+            return Ok(Some(format!(
+                "'{remote}/{integration}' moved to {}",
+                abbrev(&now)
+            )));
+        }
+        let head = Git::worktree(&state.worktree).line(&["rev-parse", "HEAD"])?;
+        patiently(ATTEMPTS, retry_gap(), || {
+            upstream_file::outdated(&repo.git, &state.base, &head)
+        })
     };
     let head = match prepare(repo, &mut state, &tip, caught, &recheck, announced)? {
         Ready::Publish(head) => head,
@@ -106,12 +117,14 @@ pub enum Ready {
 /// Readies the update to land on the integration tip `tip`. The update
 /// head must be verified, or be a catch-up merge the tool made, which is
 /// verified here. When `tip` contains the verified head, the update needs
-/// nothing more. When `tip` is otherwise not the base, the update catches
-/// up with it and the catch-up merge is verified; a `tip` that does not
-/// contain the base was rewritten and is refused. After a verification,
-/// `recheck` tells whether the integration branch moved again meanwhile, in
-/// which case `finish` stops: it makes at most one catch-up per run, and
-/// `caught` says that this run concluded one already.
+/// nothing more. When `tip` is the base, an upstream file that the
+/// upstream's tags outdated is written anew and verified. When `tip` is
+/// otherwise not the base, the update catches up with it and the catch-up
+/// merge is verified; a `tip` that does not contain the base was rewritten
+/// and is refused. After a verification, `recheck` tells whether the
+/// integration branch moved again meanwhile or an upstream file went out of
+/// date, in which case `finish` stops: it makes at most one catch-up per run,
+/// and `caught` says that this run concluded one already.
 pub fn prepare(
     repo: &Repo,
     state: &mut UpdateState,
@@ -155,13 +168,24 @@ pub fn prepare(
         head = wt.line(&["rev-parse", "HEAD"])?;
         verify = true;
     }
+    let mut verified = "the catch-up merge ";
+    if !moved_on {
+        // The upstream may have changed its tags since the checks ran.
+        upstream_file::write(repo, state)?;
+        let now = wt.line(&["rev-parse", "HEAD"])?;
+        if now != head {
+            head = now;
+            verify = true;
+            verified = "";
+        }
+    }
     if verify {
         // Named before the checks run, since they run what the update
         // brings whether they pass or fail.
         announced.check_changes(repo, state, &head)?;
         if !verify::verify_head(repo, state, &head)? {
             say!(
-                "verification of the catch-up merge {} failed; nothing was pushed. Fix it on the update branch in \
+                "verification of {verified}{} failed; nothing was pushed. Fix it on the update branch in \
                  {}, commit, and run `git intake verify`, or run `git intake finish` to verify it again",
                 abbrev(&head),
                 state.worktree.display()
@@ -173,7 +197,7 @@ pub fn prepare(
     if verify && let Some(why) = recheck(repo, state)? {
         say!(
             "{why} while the update was verified; nothing was pushed. \
-             Run `git intake finish` again to catch up with it"
+             Run `git intake finish` again, which takes that in"
         );
         return Ok(Ready::Stop(Exit::Negative));
     }
@@ -194,9 +218,10 @@ pub fn require_finishable(state: &UpdateState) -> Result<String> {
         );
     }
     crate::changeset::require_written(state)?;
-    let head = clean_head(state, &Git::worktree(&state.worktree))?;
-    let verified = state.verified_at(&head);
-    if !verified && !catch_up::unverified_head(state, &head) {
+    upstream_file::require_written(state)?;
+    let wt = Git::worktree(&state.worktree);
+    let head = clean_head(state, &wt)?;
+    if !state.verified_at(&head) && !catch_up::unverified_head(&wt, state, &head)? {
         require_verified(state, &head)?;
     }
     Ok(head)

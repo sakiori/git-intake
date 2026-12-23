@@ -13,6 +13,7 @@ use serde::Serialize;
 use crate::Exit;
 use crate::bump::Bump;
 use crate::config::{self, Config, Publish, Versioning};
+use crate::drift;
 use crate::forge::{self, Forge, NewTag, ReleaseLookup, TagAccess, TagCreation};
 use crate::git::{Git, abbrev};
 use crate::integration_line;
@@ -930,7 +931,7 @@ fn semver_version(
         }
         None => release::contained(git, settings, up, &tags, &commit)?,
     };
-    let synced = release::last_synced_offline(git, &mut fetches, config, &commit)?;
+    let synced = drift::last_synced_offline(git, &mut fetches, config, &commit)?;
     let line = release::line(git, &commit, &release::synced_commits(&synced))?;
     let below = match line.first() {
         Some(first) if *first == commit => &line[1..],

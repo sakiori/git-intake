@@ -7,8 +7,10 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, bail};
 
 use crate::Exit;
+use crate::commands::sync::{ATTEMPTS, retry_gap};
 use crate::commands::update::require_worktree;
 use crate::config::{self, Check};
+use crate::forge::patiently;
 use crate::git::{Git, abbrev};
 use crate::output::say;
 use crate::port::Verb;
@@ -16,6 +18,7 @@ use crate::repo::{Repo, bullet};
 use crate::state::{
     CheckOutcome, CheckResult, CommandResult, PartialRun, UpdateState, Verification, Work,
 };
+use crate::upstream_file::{self, Compared};
 
 /// Prefix of the environment variables the install command and the checks
 /// receive. Variables with this prefix inherited from the caller are not
@@ -45,6 +48,7 @@ pub fn run(repo: &Repo, only: &[String], skip: &[String]) -> Result<Exit> {
         );
     }
     crate::changeset::require_written(&state)?;
+    upstream_file::require_written(&state)?;
     if let Some(c) = state.catching_up() {
         bail!(
             "the catch-up merge with '{}' at {} is not concluded; run `git intake continue` before verifying",
@@ -229,7 +233,34 @@ fn run_checks(
         say!("FAILED   {why}");
         problems.push(why);
     }
-    // A broken merged configuration fails the run; the commands are skipped.
+    let compared = patiently(ATTEMPTS, retry_gap(), || {
+        upstream_file::compare(&wt, &state.base, head)
+    });
+    match compared {
+        Ok(files) => {
+            for (_, compared) in files {
+                match compared {
+                    Compared::Right(None) | Compared::Nothing(_) => {}
+                    Compared::Right(Some(note)) | Compared::Behind(note) => say!("note: {note}"),
+                    Compared::Wrong(why) => {
+                        let why = format!(
+                            "{why}; run `git intake record` in the update worktree and commit the file"
+                        );
+                        say!("FAILED   {why}");
+                        problems.push(why);
+                    }
+                }
+            }
+        }
+        Err(err) => {
+            let why =
+                crate::redact::redacted(&format!("the upstream file cannot be checked: {err:#}"));
+            say!("FAILED   {why}");
+            problems.push(why);
+        }
+    }
+    // A broken merged configuration or upstream file fails the run; the
+    // commands are skipped.
     let mut skip = !problems.is_empty();
     let install = match &state.config.install {
         Some(install) => {
