@@ -33,7 +33,7 @@
 # (.gitlab/scripts/test-git.sh) and the version of cutwater.
 
 include:
-  - component: gitlab.com/sakiori-oss/ci/pipeline@0.15.0
+  - component: gitlab.com/sakiori-oss/ci/pipeline@0.16.0
     inputs:
       skip:
         # Merge request pipelines, the default branch's pushes and schedules,
@@ -45,11 +45,11 @@ include:
           when: never
         - if: $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE =~ /^(push|schedule)$/
           when: never
-  - component: gitlab.com/sakiori-oss/ci/rust@0.15.0
-  - component: gitlab.com/sakiori-oss/ci/rust-checks@0.15.0
-  - component: gitlab.com/sakiori-oss/ci/ci-scripts@0.15.0
+  - component: gitlab.com/sakiori-oss/ci/rust@0.16.0
+  - component: gitlab.com/sakiori-oss/ci/rust-checks@0.16.0
+  - component: gitlab.com/sakiori-oss/ci/ci-scripts@0.16.0
   # The jobs archives-linux and archives-macos.
-  - component: gitlab.com/sakiori-oss/ci/rust-archives@0.15.0
+  - component: gitlab.com/sakiori-oss/ci/rust-archives@0.16.0
     inputs:
       add-files:
         - cargo run --locked --quiet -p xtask -- man "$ARCHIVE_DIR/man/man1"
@@ -70,11 +70,14 @@ ci-scripts:
 
 # The tests against the oldest git the README supports, built from source:
 # `mise run test-git`, whose script pins the version. It runs when the flow's
-# checks run.
+# checks run. As the tests have time limits, the job reserves every processor
+# the runner lets it use, like the flow's own `test` (the flow's README, "The
+# size of a job").
 test-git:
   extends:
     - .rust-check
     - .kache
+    - .timed-tests
   cache:
     # The built git, kept across job images: the script builds it again when
     # the restored one does not run on the image's system.
